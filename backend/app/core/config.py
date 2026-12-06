@@ -116,9 +116,14 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def async_database_url(self) -> str:
-        """Return async SQLAlchemy connection string."""
+        """Return async SQLAlchemy connection string (normalizing Render postgres:// URLs)."""
         if self.DATABASE_URL:
-            return self.DATABASE_URL
+            url = self.DATABASE_URL.strip()
+            if url.startswith("postgres://"):
+                return "postgresql+asyncpg://" + url[len("postgres://") :]
+            if url.startswith("postgresql://"):
+                return "postgresql+asyncpg://" + url[len("postgresql://") :]
+            return url
         return (
             f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
@@ -128,8 +133,16 @@ class Settings(BaseSettings):
     @property
     def sync_database_url(self) -> str:
         """Return sync SQLAlchemy connection string for Alembic migrations."""
-        if self.DATABASE_URL_SYNC:
-            return self.DATABASE_URL_SYNC
+        raw = self.DATABASE_URL_SYNC or self.DATABASE_URL
+        if raw:
+            url = raw.strip()
+            if url.startswith("postgres://"):
+                return "postgresql+psycopg://" + url[len("postgres://") :]
+            if url.startswith("postgresql+asyncpg://"):
+                return "postgresql+psycopg://" + url[len("postgresql+asyncpg://") :]
+            if url.startswith("postgresql://"):
+                return "postgresql+psycopg://" + url[len("postgresql://") :]
+            return url
         return (
             f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"

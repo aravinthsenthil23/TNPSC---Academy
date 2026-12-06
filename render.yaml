@@ -1,0 +1,168 @@
+services:
+  - type: web
+    name: tnpsc-academy
+    runtime: docker
+    region: singapore
+    plan: starter
+    rootDir: frontend
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /health/live
+    envVars:
+      - key: BACKEND_ADDRESS
+        fromService:
+          type: pserv
+          name: tnpsc-api
+          property: hostport
+
+  - type: pserv
+    name: tnpsc-api
+    runtime: docker
+    region: singapore
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: PORT
+        value: 8000
+      - fromGroup: tnpsc-production
+      - fromGroup: tnpsc-storage-secrets
+      - key: POSTGRES_HOST
+        fromDatabase:
+          name: tnpsc-postgres
+          property: host
+      - key: POSTGRES_USER
+        fromDatabase:
+          name: tnpsc-postgres
+          property: user
+      - key: POSTGRES_PASSWORD
+        fromDatabase:
+          name: tnpsc-postgres
+          property: password
+      - key: POSTGRES_DB
+        fromDatabase:
+          name: tnpsc-postgres
+          property: database
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: MINIO_ENDPOINT
+        fromService:
+          type: pserv
+          name: tnpsc-storage
+          property: hostport
+
+  - type: worker
+    name: tnpsc-worker
+    runtime: docker
+    region: singapore
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: celery -A app.workers.celery_app:celery_app worker --loglevel=info --concurrency=1
+    envVars:
+      - fromGroup: tnpsc-production
+      - fromGroup: tnpsc-storage-secrets
+      - key: POSTGRES_HOST
+        fromDatabase:
+          name: tnpsc-postgres
+          property: host
+      - key: POSTGRES_USER
+        fromDatabase:
+          name: tnpsc-postgres
+          property: user
+      - key: POSTGRES_PASSWORD
+        fromDatabase:
+          name: tnpsc-postgres
+          property: password
+      - key: POSTGRES_DB
+        fromDatabase:
+          name: tnpsc-postgres
+          property: database
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: tnpsc-redis
+          property: connectionString
+      - key: MINIO_ENDPOINT
+        fromService:
+          type: pserv
+          name: tnpsc-storage
+          property: hostport
+
+  - type: pserv
+    name: tnpsc-storage
+    runtime: image
+    image:
+      url: cgr.dev/chainguard/minio:latest
+    region: singapore
+    plan: starter
+    dockerCommand: server /data --address :9000
+    disk:
+      name: tnpsc-objects
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: PORT
+        value: 9000
+      - fromGroup: tnpsc-storage-secrets
+
+  - type: keyvalue
+    name: tnpsc-redis
+    region: singapore
+    plan: 256mb
+    ipAllowList: []
+
+databases:
+  - name: tnpsc-postgres
+    databaseName: tnpsc_academy
+    user: tnpsc_user
+    region: singapore
+    plan: basic-256mb
+    postgresMajorVersion: '16'
+    ipAllowList: []
+
+envVarGroups:
+  - name: tnpsc-production
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: 'true'
+      - key: FRONTEND_URL
+        value: https://tnpsc-academy.onrender.com
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: SECRET_KEY
+        generateValue: true
+  - name: tnpsc-storage-secrets
+    envVars:
+      - key: MINIO_ROOT_USER
+        value: tnpsc-storage
+      - key: MINIO_ROOT_PASSWORD
+        generateValue: true

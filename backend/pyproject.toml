@@ -1,0 +1,20 @@
+[project]
+name = "tnpsc-ai-academy-backend"
+version = "0.1.0"
+description = "Enterprise AI-powered TNPSC examination preparation platform backend"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["../tests/backend"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true

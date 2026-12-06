@@ -1,0 +1,7 @@
+# TNPSC AI Academy — Remaining Implementation Plan
+
+1. **Baseline Fixes (Stage 2):** Replace `HTTP_422_UNPROCESSABLE_ENTITY` with `HTTP_422_UNPROCESSABLE_CONTENT`; add `/health`, `/health/live`, `/health/ready` probes.
+2. **Phase 9 (Stage 4):** Current Affairs models & Alembic migration `0009_phase9_current_affairs_notifications` (`current_affairs_sources`, `current_affairs_articles`, `current_affairs_quizzes`, `current_affairs_compilations`, `notification_preferences`), `CurrentAffairsService` + Celery ingestion + PyMuPDF monthly PDF + Notification preference/quiet-hours/delivery endpoints + Student `CurrentAffairsPage`, `NotificationCenterPage`, `StudentSettingsPage`, and `AdminCurrentAffairsPage`.
+3. **Phase 10 (Stage 5):** `AdminPortalService` + `/api/v1/admin/enterprise/*` endpoints (Executive Dashboard telemetry, Roles & Permissions overview, Results & Corrections, AI Config, Audit Logs, System Settings) + consolidated `AdminOverviewPage`, `AdminSettingsPage`, `AdminAuditLogsPage`.
+4. **Phase 11 (Stage 7–8):** Ruff/npm audit/security hardening, full regression Pytest (Phases 1–10), Vitest, Playwright E2E, and 100-user load verification.
+5. **Phase 12 (Stage 9–12):** Production Docker Compose (`docker-compose.prod.yml`), Nginx HTTPS/SSE config (`infrastructure/nginx/nginx.prod.conf`), `.env.example`, GitHub Actions CI/CD (`.github/workflows/ci-cd.yml`), PostgreSQL backup/restore scripts + isolated restore test, and `FINAL_IMPLEMENTATION_REPORT.md` + release readiness matrix.

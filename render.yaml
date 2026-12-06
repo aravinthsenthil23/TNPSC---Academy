@@ -1,20 +1,19 @@
 services:
   - type: web
     name: tnpsc-academy
-    runtime: static
+    runtime: docker
+    region: singapore
+    plan: free
     rootDir: frontend
-    buildCommand: npm ci && VITE_API_BASE_URL=/api/v1 npx vite build
-    staticPublishPath: dist
-    routes:
-      - type: rewrite
-        source: /api/*
-        destination: https://tnpsc-api.onrender.com/api/*
-      - type: rewrite
-        source: /health/*
-        destination: https://tnpsc-api.onrender.com/health/*
-      - type: rewrite
-        source: /*
-        destination: /index.html
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: BACKEND_ADDRESS
+        fromService:
+          type: web
+          name: tnpsc-api
+          property: host
 
   - type: web
     name: tnpsc-api

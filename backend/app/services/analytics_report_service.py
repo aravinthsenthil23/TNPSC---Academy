@@ -6,10 +6,8 @@ import uuid
 
 from openpyxl import Workbook
 import pymupdf
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundError
 from app.models.analytics import GeneratedLearningReport
 from app.models.audit_log import AuditLog
 from app.models.user import User

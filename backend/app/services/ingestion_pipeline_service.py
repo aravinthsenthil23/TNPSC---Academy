@@ -198,7 +198,7 @@ class IngestionPipelineService:
             await self.session.commit()
 
             pages = extract_document_pages(ext, raw_bytes)
-            has_ocr = any(p.extraction_method == "TESSERACT_OCR" for p in pages)
+            has_ocr = any(p.extraction_method in {"PADDLEOCR", "TESSERACT_OCR"} for p in pages)
             if has_ocr:
                 doc.processing_status = ProcessingStatus.OCR_PROCESSING.value
                 job.status = ProcessingStatus.OCR_PROCESSING.value

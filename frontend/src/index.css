@@ -4,17 +4,17 @@
 
 @layer base {
   :root {
-    --background: 210 40% 98%; /* #F8FAFC */
-    --foreground: 222 47% 11%; /* #0F172A */
+    --background: 0 0% 100%;
+    --foreground: 240 5% 10%;
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
-    --primary: 222 47% 11%; /* #0F172A */
+    --primary: 211 100% 50%;
     --primary-foreground: 210 40% 98%;
     --secondary: 214 32% 94%;
     --secondary-foreground: 222 47% 11%;
     --muted: 214 32% 94%;
     --muted-foreground: 215 16% 42%;
-    --accent: 243 75% 59%; /* #4F46E5 */
+    --accent: 211 100% 50%;
     --accent-foreground: 0 0% 100%;
     --success: 161 94% 30%; /* #059669 */
     --success-foreground: 0 0% 100%;
@@ -29,17 +29,17 @@
   }
 
   .dark {
-    --background: 222 47% 7%;
+    --background: 240 5% 8%;
     --foreground: 210 40% 96%;
-    --card: 222 44% 10%;
+    --card: 240 5% 12%;
     --card-foreground: 210 40% 96%;
-    --primary: 210 40% 96%;
-    --primary-foreground: 222 47% 11%;
+    --primary: 212 100% 53%;
+    --primary-foreground: 0 0% 100%;
     --secondary: 217 33% 16%;
     --secondary-foreground: 210 40% 96%;
     --muted: 217 33% 16%;
     --muted-foreground: 215 20% 68%;
-    --accent: 243 82% 66%;
+    --accent: 212 100% 53%;
     --accent-foreground: 0 0% 100%;
     --success: 160 84% 39%;
     --success-foreground: 0 0% 100%;
@@ -59,7 +59,7 @@
   }
 
   html {
-    font-family: "Inter", "Noto Sans Tamil", system-ui, -apple-system, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Noto Sans Tamil", system-ui, sans-serif;
   }
 
   html[lang="ta"] {
@@ -71,6 +71,23 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  html, body, #root { min-height: 100%; }
+  html {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  ::selection { background: rgb(0 122 255 / 22%); }
+  @media print {
+    body { background: white !important; color: black !important; }
+    #root { background: white !important; }
+  }
+
   :focus-visible {
     @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
   }
@@ -78,4 +95,27 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.desktop-glass-clock {
+  display: block;
+  padding: 0.08em 0.16em;
+  font-family: "Arial Narrow", "Roboto Condensed", sans-serif;
+  font-size: clamp(6rem, min(30vw, 36vh), 18rem);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.06em;
+  line-height: 1;
+  white-space: nowrap;
+  transform: scaleX(0.7);
+  color: rgb(224 247 255 / 54%);
+  -webkit-text-stroke: 1px rgb(223 249 255 / 70%);
+  text-shadow: 0 2px 18px rgb(175 230 255 / 28%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .desktop-glass-clock {
+    color: #effaff;
+    text-shadow: 0 2px 8px #17334d;
+  }
 }

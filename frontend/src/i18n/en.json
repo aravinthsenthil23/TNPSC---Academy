@@ -7,7 +7,7 @@
     "signIn": "Sign In",
     "register": "Create Account",
     "signOut": "Sign Out",
-    "searchPlaceholder": "Search modules, users, or settings...",
+    "searchPlaceholder": "Search workspace pages...",
     "searchShortcut": "Ctrl+K",
     "language": "Language",
     "english": "English",
@@ -40,7 +40,8 @@
   },
   "nav": {
     "overview": "Overview",
-    "myLearning": "Syllabus Explorer",
+    "scanPractice": "Question Scan Practice",
+    "syllabusExplorer": "Syllabus Explorer",
     "studyMaterials": "Learning Library & KB",
     "mockTests": "Mock Tests",
     "previousYearPapers": "Previous Year Papers",
@@ -121,7 +122,16 @@
   },
   "dashboard": {
     "welcomeBack": "Welcome back",
-    "studentWorkspace": "Student Workspace"
+    "studentWorkspace": "Learning Workspace"
+  },
+  "dock": {
+    "label": "Navigation dock",
+    "bottom": "Bottom",
+    "top": "Top",
+    "left": "Left",
+    "right": "Right",
+    "positionAt": "Place navigation dock at {{position}}",
+    "opening": "Opening your learning workspace..."
   },
   "admin": {
     "consoleTitle": "Administrator Console",

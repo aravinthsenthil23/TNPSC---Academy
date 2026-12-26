@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "Running backend tests..."
 Push-Location "backend"
-python -m pytest ../tests/backend -v
+python -m pytest -v
 Pop-Location
 
 Write-Host "Running frontend typecheck, lint/build, and tests..."

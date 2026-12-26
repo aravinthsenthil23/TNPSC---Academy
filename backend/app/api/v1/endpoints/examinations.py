@@ -1,6 +1,5 @@
 """Target examination configuration and public lookup endpoints."""
 
-import uuid
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy import select

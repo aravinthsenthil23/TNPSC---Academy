@@ -1,6 +1,6 @@
 """Phase 7 Centralized Deterministic Learning Analytics, Mastery, Activity, Insights & Admin Intelligence Service."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import statistics
@@ -16,16 +16,12 @@ from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, ValidationError
 from app.models.analytics import (
     AIPerformanceInsight,
-    AnalyticsJob,
     AnalyticsMetricDefinition,
-    LearningRecommendation,
     LearningSession,
     MasteryStatus,
     ReadinessLevel,
     StudentAchievement,
-    StudentAnalyticsSnapshot,
     StudentDailyActivity,
-    StudentMistakePattern,
     StudentReadinessSnapshot,
     StudentStreak,
     StudentSubjectMetric,
@@ -39,15 +35,14 @@ from app.models.exam_attempt import (
     ExamAttempt,
     ExamResult,
     LeaderboardEntry,
-    ResultQuestionBreakdown,
     StudentMistake,
 )
-from app.models.learning import MaterialPublicationStatus, StudyMaterial, StudyMaterialExamMapping
+from app.models.learning import MaterialPublicationStatus, StudyMaterial
 from app.models.mock_exam import TestTemplate, TestVersion
 from app.models.question_bank import QuestionBank, QuestionStatistic, QuestionVersion
 from app.models.rbac import Role, RoleName, UserRoleAssignment
 from app.models.student_learning import ContentFeedback, FlashcardReview, ReadingProgress
-from app.models.syllabus import ExamCategory, ExamPaper, ExamStage, Subject, SyllabusVersion, Topic, Unit
+from app.models.syllabus import Subject, Topic, Unit
 from app.models.user import AccountStatus, User
 from app.services.ai_service import AIService
 

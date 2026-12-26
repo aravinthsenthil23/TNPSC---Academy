@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_password_change_me}
       POSTGRES_DB: ${POSTGRES_DB:-tnpsc_academy}
     ports:
-      - "${POSTGRES_HOST_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -17,39 +17,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - tnpsc_network
-
-  redis:
-    image: redis:7-alpine
-    container_name: tnpsc_redis
-    restart: unless-stopped
-    command: redis-server --appendonly yes
-    ports:
-      - "${REDIS_HOST_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - tnpsc_network
-
-  minio:
-    image: cgr.dev/chainguard/minio:latest
-    container_name: tnpsc_minio
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-tnpsc_minio_admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev_minio_password_change_me}
-    ports:
-      - "${MINIO_API_HOST_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
-    volumes:
-      - minio_data:/data
     networks:
       - tnpsc_network
 
@@ -64,22 +31,20 @@ services:
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      MINIO_ENDPOINT: minio:9000
+      MOCK_TEST_STORAGE_DIR: /app/data/mock-test-papers
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-http://searxng:8080}
+      DEGOOG_BASE_URL: ${DEGOOG_BASE_URL:-http://degoog:4444}
+      VANE_BASE_URL: ${VANE_BASE_URL:-http://vane:3000}
     ports:
-      - "${BACKEND_HOST_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
     volumes:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
-      - ./tests:/app/tests:ro
+      - ./backend/tests:/app/tests:ro
+      - ./backend/data/tnpsc-staging/mock-test-papers:/app/data/mock-test-papers
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_started
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     healthcheck:
@@ -90,31 +55,6 @@ services:
     networks:
       - tnpsc_network
 
-  celery_worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: tnpsc_celery_worker
-    restart: unless-stopped
-    env_file:
-      - .env
-    environment:
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      MINIO_ENDPOINT: minio:9000
-    volumes:
-      - ./backend/app:/app/app
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    command: celery -A app.workers.celery_app:celery_app worker --loglevel=info
-    networks:
-      - tnpsc_network
-
   frontend:
     build:
       context: ./frontend
@@ -122,11 +62,10 @@ services:
     container_name: tnpsc_frontend
     restart: unless-stopped
     environment:
-      VITE_API_BASE_URL: http://localhost:${BACKEND_HOST_PORT:-8000}/api/v1
-      VITE_APP_NAME: ${VITE_APP_NAME:-TNPSC AI Academy}
-      VITE_ENABLE_DEV_PREVIEW: ${VITE_ENABLE_DEV_PREVIEW:-true}
+      VITE_API_BASE_URL: /api/v1
+      VITE_BACKEND_ORIGIN: http://backend:8000
     ports:
-      - "${FRONTEND_HOST_PORT:-5173}:5173"
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-5173}:5173"
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/index.html:/app/index.html
@@ -135,10 +74,57 @@ services:
     networks:
       - tnpsc_network
 
+  # Optional private research services.
+  vane:
+    build:
+      context: ./infrastructure/vane
+      dockerfile: Dockerfile
+    profiles: ["research"]
+    restart: unless-stopped
+    environment:
+      SEARXNG_API_URL: http://searxng:8080
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - vane_data:/home/vane/data
+    ports:
+      - "127.0.0.1:${VANE_HOST_PORT:-3000}:3000"
+    depends_on:
+      - searxng
+    networks:
+      - tnpsc_network
+
+  searxng:
+    image: searxng/searxng:latest
+    profiles: ["research"]
+    restart: unless-stopped
+    environment:
+      SEARXNG_SETTINGS_PATH: /etc/searxng/settings.yml
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-tnpsc-local-search-secret-change-before-deploy}
+    volumes:
+      - ./infrastructure/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    ports:
+      - "127.0.0.1:${SEARXNG_HOST_PORT:-8888}:8080"
+    networks:
+      - tnpsc_network
+
+  degoog:
+    image: ghcr.io/degoog-org/degoog:latest
+    profiles: ["research"]
+    restart: unless-stopped
+    environment:
+      DEGOOG_SETTINGS_PASSWORDS: ${DEGOOG_SETTINGS_PASSWORDS:-tnpsc-local-search-settings-change-me}
+      DEGOOG_PUBLIC_INSTANCE: "false"
+    volumes:
+      - degoog_data:/app/data
+    ports:
+      - "127.0.0.1:4444:4444"
+    networks:
+      - tnpsc_network
+
 volumes:
   postgres_data:
-  redis_data:
-  minio_data:
+  degoog_data:
+  vane_data:
 
 networks:
   tnpsc_network:

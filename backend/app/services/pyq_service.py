@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models.audit_log import AuditLog
-from app.models.knowledge import DocumentPage, DocumentVersion, SourceDocument
+from app.models.knowledge import DocumentPage, DocumentVersion
 from app.models.pyq import (
     AnswerKeyType,
     OfficialAnswerKey,

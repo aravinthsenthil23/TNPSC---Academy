@@ -5,13 +5,13 @@ from decimal import Decimal
 import random
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.models.audit_log import AuditLog
-from app.models.exam_attempt import AttemptStatus, ExamAttempt, ExamResult
+from app.models.exam_attempt import AttemptStatus, ExamAttempt
 from app.models.mock_exam import (
     ResultReleasePolicy,
     TestAssignment,
@@ -28,6 +28,7 @@ from app.models.user import User
 from app.services.html_sanitizer import sanitize_rich_html
 from app.services.notification_service import NotificationService
 from app.services.question_bank_service import QuestionBankService
+from app.services.practice_selection import eligible_version, select_previous_year_questions
 
 
 class MockExamService:
@@ -348,10 +349,14 @@ class MockExamService:
         question_count: int,
         difficulty_level: str | None,
         duration_minutes: int,
+        previous_year_only: bool = False,
     ) -> TestTemplate:
         stmt = (
             select(QuestionBank)
-            .options(selectinload(QuestionBank.versions).selectinload(QuestionVersion.answer_keys))
+            .options(
+                selectinload(QuestionBank.versions).selectinload(QuestionVersion.answer_keys),
+                selectinload(QuestionBank.versions).selectinload(QuestionVersion.options),
+            )
             .where(
                 QuestionBank.publication_status == "PUBLISHED",
                 QuestionBank.question_type != "DESCRIPTIVE",
@@ -371,15 +376,27 @@ class MockExamService:
         if difficulty_level:
             stmt = stmt.where(QuestionBank.difficulty_level == difficulty_level)
 
-        pool = list((await self.session.execute(stmt)).scalars().all())
-        if not pool:
-            raise ValidationError("No published questions match your custom practice filters.")
-
-        random.shuffle(pool)
-        chosen = pool[: min(question_count, len(pool))]
+        if previous_year_only:
+            stmt = stmt.where(
+                QuestionBank.source_type == "OFFICIAL_PREVIOUS_YEAR",
+                QuestionBank.previous_exam_year.is_not(None),
+            )
+            if exam_category_id:
+                stmt = stmt.where(QuestionBank.exam_category_id == exam_category_id)
+        pool = [q for q in (await self.session.execute(stmt)).scalars().all() if eligible_version(q)]
+        if len(pool) < question_count:
+            raise ValidationError(
+                f"Only {len(pool)} reviewed questions with verified answers match these filters. "
+                "Choose fewer questions or try again after the question bank has been reviewed."
+            )
+        if previous_year_only:
+            chosen = select_previous_year_questions(pool, question_count)
+        else:
+            random.shuffle(pool)
+            chosen = pool[:question_count]
 
         tpl = await self.create_test(
-            title_en=f"Custom Practice ({len(chosen)} Questions)",
+            title_en=f"{'Previous Year Practice' if previous_year_only else 'Custom Practice'} ({len(chosen)} Questions)",
             title_ta=f"தனிப்பயன் பயிற்சி ({len(chosen)} வினாக்கள்)",
             description="Student-configured practice session using published question bank items.",
             exam_category_id=exam_category_id,

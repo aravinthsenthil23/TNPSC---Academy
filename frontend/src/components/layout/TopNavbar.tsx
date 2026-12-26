@@ -3,49 +3,40 @@ import {
   Bell,
   Check,
   CheckCheck,
-  ChevronDown,
-  LogOut,
-  Menu,
   Search,
-  Settings,
-  Shield,
-  User as UserIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { LanguageSwitcher } from "@/components/common/LanguageSwitcher";
 import { ThemeToggle } from "@/components/common/ThemeToggle";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { NavItem } from "@/config/navigation";
-import { useAuth } from "@/contexts/AuthContext";
+import { useWorkspace } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { apiClient } from "@/lib/api-client";
 import type { NotificationItem } from "@/types";
 
 interface TopNavbarProps {
-  onOpenMobileMenu: () => void;
   navItems: NavItem[];
 }
 
-export function TopNavbar({ onOpenMobileMenu, navItems }: TopNavbarProps) {
+export function TopNavbar({ navItems }: TopNavbarProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user } = useWorkspace();
   const { toast } = useToast();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [notifOpen, setNotifOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const notifRef = useRef<HTMLDivElement>(null);
-  const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -62,9 +53,6 @@ export function TopNavbar({ onOpenMobileMenu, navItems }: TopNavbarProps) {
     const handleClickOutside = (event: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
         setNotifOpen(false);
-      }
-      if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
-        setProfileOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -117,28 +105,13 @@ export function TopNavbar({ onOpenMobileMenu, navItems }: TopNavbarProps) {
     }
   };
 
-  const handleSignOut = async () => {
-    await logout();
-    toast({ variant: "info", title: t("common.signOut") });
-    navigate("/login");
-  };
-
-  const primaryRole = user?.roles[0] ?? "STUDENT";
-  const isAdmin = user?.roles.includes("SUPER_ADMIN") || user?.roles.includes("ADMIN");
-  const isContentManager = user?.roles.includes("CONTENT_MANAGER");
-
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b bg-card/95 px-4 backdrop-blur-xs lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="lg:hidden"
-          onClick={onOpenMobileMenu}
-          aria-label="Open navigation menu"
-        >
-          <Menu className="h-5 w-5" />
-        </Button>
+        <Link to="/dashboard" aria-label="TNPSC AI Academy home" className="shrink-0">
+          <span className="hidden md:inline-flex"><BrandLogo /></span>
+          <span className="inline-flex md:hidden"><BrandLogo compact /></span>
+        </Link>
 
         <button
           type="button"
@@ -242,90 +215,9 @@ export function TopNavbar({ onOpenMobileMenu, navItems }: TopNavbarProps) {
           )}
         </div>
 
-        {/* User Profile Menu */}
-        <div ref={profileRef} className="relative">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setProfileOpen((prev) => !prev)}
-            aria-expanded={profileOpen}
-            className="gap-2 pl-2 pr-2.5"
-          >
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground dark:bg-accent">
-              {user?.full_name?.slice(0, 1).toUpperCase() || "U"}
-            </span>
-            <span className="hidden max-w-32 truncate text-xs font-medium md:inline">
-              {user?.full_name || t("common.profile")}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-          </Button>
-
-          {profileOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-lg border bg-card p-2 shadow-lg">
-              <div className="border-b px-2.5 py-2">
-                <p className="truncate text-sm font-medium">{user?.full_name}</p>
-                <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline">{primaryRole}</Badge>
-                  {user?.target_examination && (
-                    <Badge variant="muted">{user.target_examination.code}</Badge>
-                  )}
-                </div>
-              </div>
-              <div className="mt-1 space-y-0.5">
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileOpen(false);
-                      navigate("/admin");
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-muted"
-                  >
-                    <Shield className="h-3.5 w-3.5 text-muted-foreground" />
-                    {t("admin.consoleTitle")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    navigate(
-                      isAdmin
-                        ? "/admin/settings"
-                        : isContentManager
-                        ? "/content-studio/settings"
-                        : "/dashboard/settings"
-                    );
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-muted"
-                >
-                  <Settings className="h-3.5 w-3.5 text-muted-foreground" />
-                  {t("nav.settings")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    navigate("/");
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-muted"
-                >
-                  <UserIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                  {t("common.backToHome")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  {t("common.signOut")}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <span className="hidden rounded-md border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground sm:inline-flex">
+          Shared workspace
+        </span>
       </div>
 
       {/* Global Command Search Dialog */}

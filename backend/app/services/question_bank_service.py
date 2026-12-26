@@ -8,9 +8,9 @@ import io
 import re
 import uuid
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -29,7 +29,7 @@ from app.models.question_bank import (
     QuestionStatistic,
     QuestionVersion,
 )
-from app.models.syllabus import ExamCategory, Subject, Topic, Unit
+from app.models.syllabus import ExamCategory, Subject, Topic
 from app.services.ai_service import AIService
 from app.services.html_sanitizer import sanitize_rich_html
 from app.services.rag_retrieval_service import RAGRetrievalService

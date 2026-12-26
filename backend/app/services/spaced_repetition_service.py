@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationError
@@ -15,7 +15,7 @@ from app.models.adaptive_learning import (
     RevisionStatus,
 )
 from app.models.exam_attempt import StudentMistake
-from app.models.student_learning import Flashcard, FlashcardDeck, FlashcardReview
+from app.models.student_learning import FlashcardDeck, FlashcardReview
 
 DEFAULT_INTERVALS = [1, 3, 7, 14, 30]
 

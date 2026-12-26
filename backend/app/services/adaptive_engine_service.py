@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.adaptive_learning import (
@@ -17,7 +17,7 @@ from app.models.adaptive_learning import (
     StudentKnowledgeGap,
     StudentLearningProfile,
 )
-from app.models.analytics import LearningRecommendation, TopicMastery
+from app.models.analytics import TopicMastery
 from app.models.exam_attempt import StudentMistake
 from app.models.learning import MaterialPublicationStatus, StudyMaterial
 from app.models.syllabus import Subject, SyllabusVersion, Topic, Unit

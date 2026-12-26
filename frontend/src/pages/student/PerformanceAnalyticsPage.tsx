@@ -23,6 +23,7 @@ import {
   YAxis,
 } from "recharts";
 import { apiClient } from "../../lib/api-client";
+import { practiceApi, type ScanPracticeStats } from "@/services/api/practice.api";
 
 export function PerformanceAnalyticsPage() {
   const [tab, setTab] = useState<"exams" | "subjects" | "syllabus" | "insights">("exams");
@@ -36,13 +37,14 @@ export function PerformanceAnalyticsPage() {
   const [activity, setActivity] = useState<Record<string, unknown> | null>(null);
   const [insights, setInsights] = useState<Array<Record<string, unknown>>>([]);
   const [reports, setReports] = useState<Array<Record<string, unknown>>>([]);
+  const [scanStats, setScanStats] = useState<ScanPracticeStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [sum, sub, top, syl, act, rep] = await Promise.all([
+      const [sum, sub, top, syl, act, rep, scan] = await Promise.all([
         apiClient.analyticsMeSummary({
           test_type: testType || undefined,
           latest_attempt_only: latestOnly,
@@ -52,6 +54,7 @@ export function PerformanceAnalyticsPage() {
         apiClient.analyticsMeSyllabusProgress(),
         apiClient.analyticsMeActivityCalendar(),
         apiClient.analyticsMeReports(),
+        practiceApi.getStats().catch(() => null),
       ]);
       setSummary(sum);
       setSubjects(sub);
@@ -59,6 +62,7 @@ export function PerformanceAnalyticsPage() {
       setSyllabus(syl);
       setActivity(act);
       setReports(rep);
+      setScanStats(scan);
     } finally {
       setLoading(false);
     }
@@ -154,6 +158,21 @@ export function PerformanceAnalyticsPage() {
           );
         })}
       </div>
+
+      <section className="grid gap-3 sm:grid-cols-3" aria-label="Scanned question practice performance">
+        <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs text-muted-foreground">Scan questions attempted</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{scanStats?.questions_attempted ?? "—"}</p>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs text-muted-foreground">Scan answer accuracy</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{scanStats ? `${scanStats.accuracy_percentage}%` : "—"}</p>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs text-muted-foreground">Average AI confidence</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{scanStats ? `${Math.round(scanStats.average_ai_confidence * 100)}%` : "—"}</p>
+        </div>
+      </section>
 
       {statusMsg && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
@@ -412,7 +431,7 @@ export function PerformanceAnalyticsPage() {
                           {String(r.reporting_period_start)} → {String(r.reporting_period_end)}
                         </span>
                         <a
-                          href={`/api/v1/analytics/me/reports/${String(r.id)}/download`}
+                          href={apiClient.analyticsReportDownloadUrl(String(r.id))}
                           className="font-medium text-indigo-600 hover:underline"
                         >
                           Download

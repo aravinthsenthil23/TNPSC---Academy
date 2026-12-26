@@ -11,14 +11,10 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.models.audit_log import AuditLog
 from app.models.knowledge import ContentReviewHistory
 from app.models.syllabus import (
-    ExamCategory,
-    ExamPaper,
     ExamStage,
     Subject,
-    Subtopic,
     SyllabusContentMapping,
     SyllabusVersion,
-    Topic,
     Unit,
 )
 

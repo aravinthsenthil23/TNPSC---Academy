@@ -1,6 +1,5 @@
 """Student-facing Mock Test Discovery, CBT Execution Engine, Results, Review & Leaderboards."""
 
-from datetime import datetime, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -32,6 +31,7 @@ from app.schemas.mock_exam import (
 )
 from app.services.exam_engine_service import ExamEngineService
 from app.services.mock_exam_service import MockExamService
+from app.services.practice_selection import eligible_version
 
 router = APIRouter(tags=["Student Mock Tests & Results"])
 
@@ -90,6 +90,7 @@ async def create_custom_practice_test(
         question_count=payload.question_count,
         difficulty_level=payload.difficulty_level,
         duration_minutes=payload.duration_minutes,
+        previous_year_only=payload.previous_year_only,
     )
     tv = tpl.versions[0]
     return ApiResponse(
@@ -101,6 +102,24 @@ async def create_custom_practice_test(
             "duration_minutes": tv.duration_minutes,
         }
     )
+
+
+@router.get("/tests/practice-pool", response_model=ApiResponse[dict])
+async def get_practice_pool(
+    ctx: AuthContext = Depends(require_permissions(PermissionKey.ATTEND_MOCK_TESTS)),
+    session: AsyncSession = Depends(get_db),
+) -> ApiResponse[dict]:
+    rows = (await session.execute(
+        select(QuestionBank).where(
+            QuestionBank.publication_status == "PUBLISHED",
+            QuestionBank.source_type == "OFFICIAL_PREVIOUS_YEAR",
+            QuestionBank.previous_exam_year.is_not(None),
+        ).options(
+            selectinload(QuestionBank.versions).selectinload(QuestionVersion.answer_keys),
+            selectinload(QuestionBank.versions).selectinload(QuestionVersion.options),
+        )
+    )).scalars().all()
+    return ApiResponse(data={"eligible_questions": sum(eligible_version(q) is not None for q in rows)})
 
 
 @router.get("/tests/{test_id}", response_model=ApiResponse[dict])

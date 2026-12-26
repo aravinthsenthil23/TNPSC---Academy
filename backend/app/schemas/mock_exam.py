@@ -221,6 +221,7 @@ class TestCreateRequest(BaseModel):
 
 
 class CustomPracticeRequest(BaseModel):
+    previous_year_only: bool = False
     exam_category_id: uuid.UUID | None = None
     subject_id: uuid.UUID | None = None
     topic_ids: list[uuid.UUID] = Field(default_factory=list)

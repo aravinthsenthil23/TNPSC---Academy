@@ -8,7 +8,6 @@ import io
 import random
 import uuid
 
-from openpyxl import Workbook
 import pymupdf
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models.audit_log import AuditLog
 from app.models.exam_attempt import (
     AttemptActivityLog,
@@ -36,14 +35,11 @@ from app.models.exam_attempt import (
 from app.models.mock_exam import (
     ResultReleasePolicy,
     TestLifecycleStatus,
-    TestQuestion,
     TestSchedule,
-    TestSection,
     TestTemplate,
     TestVersion,
 )
 from app.models.question_bank import (
-    QuestionAnswerKey,
     QuestionBank,
     QuestionStatistic,
     QuestionVersion,
@@ -52,6 +48,7 @@ from app.models.user import User
 from app.services.ai_service import AIService
 from app.services.notification_service import NotificationService
 from app.services.question_bank_service import sanitize_csv_cell
+from app.services.practice_selection import verified_scoring_version
 
 _LEADERBOARD_LOCKS: dict[uuid.UUID, asyncio.Lock] = {}
 
@@ -186,6 +183,19 @@ class ExamEngineService:
             raise ConflictError(f"Maximum attempts ({max_attempts}) reached for this examination.")
 
         next_num = (existing[0].attempt_number + 1) if existing else 1
+        if tpl.test_type == "CUSTOM_PRACTICE":
+            version_ids = {item.question_version_id for item in tv.test_questions}
+            versions = (await self.session.execute(
+                select(QuestionVersion).where(QuestionVersion.id.in_(version_ids)).options(
+                    selectinload(QuestionVersion.question),
+                    selectinload(QuestionVersion.options),
+                    selectinload(QuestionVersion.answer_keys),
+                )
+            )).scalars().all()
+            if not versions or len(versions) != len(version_ids) or any(
+                verified_scoring_version(v.question.question_type, v) is None for v in versions
+            ):
+                raise ConflictError("This practice test needs a question or answer-key review before it can start.")
         expires_at = now + timedelta(minutes=tv.duration_minutes)
         if active_sched is not None:
             sched_end = (

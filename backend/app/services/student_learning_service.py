@@ -8,8 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from app.models.audit_log import AuditLog
+from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.models.learning import MaterialPublicationStatus, StudyMaterial, StudyMaterialVersion
 from app.models.pyq import OfficialAnswerKey, PreviousYearPaper, PreviousYearQuestion, QuestionExplanation
 from app.models.student_learning import (
@@ -24,8 +23,7 @@ from app.models.student_learning import (
     StudentHighlight,
     StudyActivityLog,
 )
-from app.models.syllabus import ExamCategory, Subject, SyllabusContentMapping, Topic, Unit
-from app.services.ai_service import AIService
+from app.models.syllabus import Subject, SyllabusContentMapping, Topic, Unit
 from app.services.rag_retrieval_service import RAGRetrievalService
 from app.services.study_material_service import StudyMaterialService
 

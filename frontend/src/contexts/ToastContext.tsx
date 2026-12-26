@@ -40,14 +40,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-label="Notifications"
-        className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0"
+        className="fixed right-4 top-10 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0 print:hidden"
       >
         {toasts.map((item) => (
           <div
             key={item.id}
             role="status"
             className={cn(
-              "flex items-start gap-3 rounded-lg border bg-card p-3.5 text-card-foreground shadow-lg transition-all",
+              "flex items-start gap-3 rounded-2xl border bg-white/85 p-3.5 text-card-foreground shadow-xl backdrop-blur-xl transition-all dark:bg-neutral-900/85",
               item.variant === "success" && "border-success/40",
               item.variant === "error" && "border-destructive/40"
             )}

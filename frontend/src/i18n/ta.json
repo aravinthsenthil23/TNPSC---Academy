@@ -7,7 +7,7 @@
     "signIn": "உள்நுழைக",
     "register": "கணக்கு உருவாக்கு",
     "signOut": "வெளியேறு",
-    "searchPlaceholder": "பிரிவுகள், பயனர்கள் அல்லது அமைப்புகளைத் தேடுக...",
+    "searchPlaceholder": "பணியிடப் பக்கங்களைத் தேடுக...",
     "searchShortcut": "Ctrl+K",
     "language": "மொழி",
     "english": "English",
@@ -40,7 +40,8 @@
   },
   "nav": {
     "overview": "மேலோட்டம்",
-    "myLearning": "பாடத்திட்ட உலாவி",
+    "scanPractice": "கேள்வித்தாள் ஸ்கேன் பயிற்சி",
+    "syllabusExplorer": "பாடத்திட்ட உலாவி",
     "studyMaterials": "கற்றல் நூலகம் & அறிவுத் தளம்",
     "mockTests": "மாதிரித் தேர்வுகள்",
     "previousYearPapers": "முந்தைய ஆண்டு வினாத்தாள்கள்",
@@ -122,6 +123,15 @@
   "dashboard": {
     "welcomeBack": "நல்வரவு",
     "studentWorkspace": "மாணவர் பணியிடம்"
+  },
+  "dock": {
+    "label": "வழிசெலுத்தல் பட்டி",
+    "bottom": "கீழே",
+    "top": "மேலே",
+    "left": "இடது",
+    "right": "வலது",
+    "positionAt": "வழிசெலுத்தல் பட்டியின் இடம்: {{position}}",
+    "opening": "கற்றல் பணியிடம் திறக்கப்படுகிறது..."
   },
   "admin": {
     "consoleTitle": "நிர்வாகப் பலகை",

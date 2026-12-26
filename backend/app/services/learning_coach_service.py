@@ -21,7 +21,7 @@ from app.models.adaptive_learning import (
     StudyPlanTemplate,
     StudyTaskStatus,
 )
-from app.models.analytics import AnalyticsJob, TopicMastery
+from app.models.analytics import AnalyticsJob
 from app.models.exam_attempt import AttemptStatus, ExamAttempt
 from app.models.knowledge import AIUsageLog
 from app.models.student_learning import FlashcardReview

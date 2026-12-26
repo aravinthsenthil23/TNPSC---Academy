@@ -25,7 +25,7 @@ from app.core.security import (
 from app.models.audit_log import AuditLog
 from app.models.auth_tokens import EmailVerificationToken, PasswordResetToken, RefreshSession
 from app.models.examination import PlatformSetting, TargetExamination
-from app.models.rbac import Role, RoleName, UserRoleAssignment
+from app.models.rbac import RoleName, UserRoleAssignment
 from app.models.user import AccountStatus, User, UserApprovalHistory
 from app.repositories.audit_repository import RoleRepository
 from app.repositories.user_repository import UserRepository
@@ -342,6 +342,8 @@ class AuthService:
             remember_me=payload.remember_me,
             expires_at=now + timedelta(days=ttl_days),
             last_used_at=now,
+            # Do not leave an active refresh session when MFA verification is still pending
+            revoked_at=now if mfa_required else None,
         )
         self.session.add(session_row)
         await self.session.flush()
@@ -370,7 +372,7 @@ class AuthService:
 
     async def refresh_session(
         self, raw_refresh_token: str, *, ip_address: str | None = None
-    ) -> tuple[UserRead, str, str, uuid.UUID]:
+    ) -> tuple[UserRead, str, str, uuid.UUID, bool]:
         """Rotate refresh token and issue a fresh short-lived access JWT."""
         token_digest = hash_token(raw_refresh_token)
         session_row = (
@@ -424,6 +426,15 @@ class AuthService:
         session_row.last_used_at = now
 
         user_read = serialize_user(user)
+        is_admin_role = bool(
+            {RoleName.SUPER_ADMIN.value, RoleName.ADMIN.value}.intersection(user_read.roles)
+        )
+        mfa_verified = not (
+            self.settings.APP_ENV == "production"
+            and self.settings.REQUIRE_ADMIN_MFA_IN_PRODUCTION
+            and is_admin_role
+            and (not user.mfa_enabled or not user.mfa_secret)
+        )
         access_jwt = create_access_token(
             str(user.id),
             session_id=str(session_row.id),
@@ -431,10 +442,10 @@ class AuthService:
             permissions=user_read.permissions,
             account_status=user.account_status,
             email_verified=user.is_email_verified,
-            mfa_verified=True,
+            mfa_verified=mfa_verified,
         )
         await self.session.commit()
-        return user_read, access_jwt, new_raw_refresh, session_row.id
+        return user_read, access_jwt, new_raw_refresh, session_row.id, session_row.remember_me
 
     async def logout_session(self, session_id: uuid.UUID, actor_id: uuid.UUID) -> None:
         """Revoke the current refresh session server-side."""

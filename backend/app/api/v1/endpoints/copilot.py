@@ -1,6 +1,5 @@
 """Student AI Copilot REST & SSE Streaming Endpoints (Phase 6)."""
 
-import json
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -205,8 +204,11 @@ async def copilot_chat_stream(
 
 
 @router.post("/requests/{request_id}/cancel")
-async def cancel_copilot_request(request_id: str) -> dict:
-    cancelled = CopilotService.cancel_request(request_id)
+async def cancel_copilot_request(
+    request_id: str,
+    user: User = Depends(get_current_user),
+) -> dict:
+    cancelled = CopilotService.cancel_request(request_id, user_id=user.id)
     return {"request_id": request_id, "cancelled": cancelled}
 
 

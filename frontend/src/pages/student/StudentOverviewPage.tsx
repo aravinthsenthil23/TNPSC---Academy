@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  Award,
-  BookOpen,
+  ArrowRight,
+  BarChart3,
+  BookOpenCheck,
   CheckCircle2,
+  FileSearch2,
   Flame,
-  ShieldCheck,
+  ScanLine,
   Sparkles,
   Target,
-  TrendingUp,
-  UserCheck,
 } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import {
   CartesianGrid,
   Line,
@@ -22,254 +21,222 @@ import {
   YAxis,
 } from "recharts";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useAuth } from "@/contexts/AuthContext";
 import { apiClient } from "@/lib/api-client";
 
-interface StudentDashboardPayload {
+interface DashboardPayload {
   kpis?: {
-    tests_completed: number;
-    average_score: number;
-    highest_score: number;
-    overall_accuracy: number;
-    questions_attempted: number;
-    total_active_study_seconds: number;
-    syllabus_completion: number;
-    current_streak: number;
+    tests_completed?: number;
+    overall_accuracy?: number;
+    questions_attempted?: number;
+    current_streak?: number;
+    total_active_study_seconds?: number;
   };
   performance?: {
-    score_trend: Array<{ date: string; test_title: string; score_percentage: number }>;
+    score_trend?: Array<{ date: string; test_title: string; score_percentage: number }>;
   };
-  readiness?: {
-    readiness_score: number;
-    readiness_level: string;
-    evidence_limitations: string;
-  };
-  recommendations?: Array<{
-    id: string;
-    title: string;
-    reason: string;
-    action_path: string;
-  }>;
-  achievements?: Array<{
-    achievement_type: string;
-    achievement_name: string;
-  }>;
+  readiness?: { readiness_score?: number; readiness_level?: string };
 }
 
+const actions = [
+  {
+    path: "/dashboard/scan-practice",
+    title: "Practice from a scan",
+    detail: "Upload a paper, review the extracted questions, and check answers with cited evidence.",
+    icon: ScanLine,
+    tone: "from-sky-500/15 to-blue-500/5 text-sky-700 dark:text-sky-300",
+    label: "Start scan practice",
+  },
+  {
+    path: "/dashboard/previous-year-papers",
+    title: "Previous year papers",
+    detail: "Browse structured papers, official answer keys, and source documents.",
+    icon: FileSearch2,
+    tone: "from-amber-500/15 to-orange-500/5 text-amber-700 dark:text-amber-300",
+    label: "Open paper library",
+  },
+  {
+    path: "/dashboard/analytics",
+    title: "Performance",
+    detail: "See accuracy, progress, subject strengths, and the topics that need review.",
+    icon: BarChart3,
+    tone: "from-emerald-500/15 to-teal-500/5 text-emerald-700 dark:text-emerald-300",
+    label: "View performance",
+  },
+];
+
 export function StudentOverviewPage() {
-  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const [backendVerified, setBackendVerified] = useState<boolean | null>(null);
-  const [dash, setDash] = useState<StudentDashboardPayload | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void apiClient
-      .listNotifications()
-      .then(() => setBackendVerified(true))
-      .catch(() => setBackendVerified(false));
+    let active = true;
     void apiClient
       .analyticsMeDashboard()
-      .then((res) => setDash(res as StudentDashboardPayload))
-      .catch(() => setDash(null));
+      .then((result) => {
+        if (active) setDashboard(result as DashboardPayload);
+      })
+      .catch(() => {
+        if (active) setDashboard(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const isTamil = i18n.language === "ta";
-  const examName = user?.target_examination
-    ? isTamil
-      ? user.target_examination.name_ta
-      : user.target_examination.name_en
-    : "Unassigned";
-
-  const kpis = dash?.kpis;
-  const studyMinutes = Math.round((kpis?.total_active_study_seconds ?? 0) / 60);
+  const kpis = dashboard?.kpis;
+  const scoreTrend = dashboard?.performance?.score_trend ?? [];
+  const metrics = [
+    { label: "Questions attempted", value: kpis?.questions_attempted ?? 0, icon: BookOpenCheck },
+    { label: "Overall accuracy", value: `${Math.round(kpis?.overall_accuracy ?? 0)}%`, icon: Target },
+    { label: "Tests completed", value: kpis?.tests_completed ?? 0, icon: CheckCircle2 },
+    { label: "Study streak", value: `${kpis?.current_streak ?? 0} days`, icon: Flame },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {t("dashboard.welcomeBack")}, {user?.full_name}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t("dashboard.studentWorkspace")} · {user?.application_reference ?? "-"}
+    <div className="space-y-8">
+      <section className="relative overflow-hidden rounded-3xl border bg-card px-6 py-8 shadow-sm sm:px-9 sm:py-10">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-[radial-gradient(ellipse_at_center,rgba(59,130,246,0.15),transparent_68%)]"
+        />
+        <div className="relative max-w-3xl">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border bg-background/80 px-3 py-1 text-xs font-medium text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5 text-primary" />
+            TNPSC preparation workspace
+          </div>
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Your preparation, in one place.</h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground sm:text-base">
+            Practice directly from scanned question papers, find properly sourced previous year papers,
+            and use your performance data to decide what to study next.
           </p>
+          <button
+            type="button"
+            onClick={() => navigate("/dashboard/scan-practice")}
+            className="mt-6 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:opacity-90"
+          >
+            <ScanLine className="h-4 w-4" />
+            Start question practice
+            <ArrowRight className="h-4 w-4" />
+          </button>
         </div>
+      </section>
 
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => navigate("/dashboard/analytics")}>
-            Performance Analytics
-          </Button>
-          <Button variant="accent" size="sm" onClick={() => navigate("/dashboard/settings")}>
-            {t("nav.settings")}
-          </Button>
-        </div>
-      </div>
-
-      {/* Account & Target Exam Status Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription className="text-xs font-medium">Account Status</CardDescription>
-            <UserCheck className="h-4 w-4 text-success" />
-          </CardHeader>
-          <CardContent>
-            <Badge variant="success">{user?.account_status}</Badge>
-            <p className="mt-2 text-xs text-muted-foreground">Approved by academy governance</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription className="text-xs font-medium">Email Verification</CardDescription>
-            <ShieldCheck className="h-4 w-4 text-success" />
-          </CardHeader>
-          <CardContent>
-            <Badge variant={user?.is_email_verified ? "success" : "warning"}>
-              {user?.is_email_verified ? "Verified" : "Unverified"}
-            </Badge>
-            <p className="mt-2 truncate text-xs text-muted-foreground">{user?.email}</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription className="text-xs font-medium">Target Examination</CardDescription>
-            <BookOpen className="h-4 w-4 text-accent" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm font-semibold">{examName}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Preferred medium: {user?.preferred_language?.toUpperCase()}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardDescription className="text-xs font-medium">Educational Readiness</CardDescription>
-            <Target className="h-4 w-4 text-indigo-600" />
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm font-semibold">
-              {dash?.readiness?.readiness_level?.replace(/_/g, " ") ??
-                (backendVerified ? "Connected" : "Checking...")}
-            </p>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              {dash?.readiness?.evidence_limitations ?? "Live backend telemetry active"}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Live Phase 7 Performance KPIs */}
-      {kpis && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription className="text-xs">Tests Completed</CardDescription>
-            </CardHeader>
-            <CardContent className="text-2xl font-semibold">{kpis.tests_completed}</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription className="text-xs">Average / Highest Score</CardDescription>
-            </CardHeader>
-            <CardContent className="text-2xl font-semibold">
-              {kpis.average_score}% <span className="text-sm text-muted-foreground">/ {kpis.highest_score}%</span>
+      <section aria-label="Learning summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {metrics.map(({ label, value, icon: Icon }) => (
+          <Card key={label} className="rounded-2xl">
+            <CardContent className="flex items-center justify-between p-5">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{label}</p>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">{loading ? "—" : value}</p>
+              </div>
+              <span className="rounded-xl bg-muted p-3 text-primary">
+                <Icon className="h-5 w-5" aria-hidden="true" />
+              </span>
             </CardContent>
           </Card>
-          <Card>
-            <CardHeader className="pb-1">
-              <CardDescription className="text-xs">Objective Accuracy</CardDescription>
-            </CardHeader>
-            <CardContent className="text-2xl font-semibold">{kpis.overall_accuracy}%</CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between pb-1">
-              <CardDescription className="text-xs">Active Study / Streak</CardDescription>
-              <Flame className="h-4 w-4 text-amber-500" />
-            </CardHeader>
-            <CardContent className="text-2xl font-semibold">
-              {studyMinutes}m · {kpis.current_streak}d
-            </CardContent>
-          </Card>
-        </div>
-      )}
+        ))}
+      </section>
 
-      {/* Score Trend + Recommendations */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Score Trend</CardTitle>
-              <CardDescription>Eligible released mock examination results</CardDescription>
-            </div>
-            <TrendingUp className="h-4 w-4 text-indigo-600" />
+      <section>
+        <div className="mb-4 flex items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold tracking-tight">Your workspace</h2>
+            <p className="mt-1 text-sm text-muted-foreground">The three tools for your preparation.</p>
+          </div>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-3">
+          {actions.map(({ path, title, detail, icon: Icon, tone, label }) => (
+            <button
+              type="button"
+              key={path}
+              onClick={() => navigate(path)}
+              className="group rounded-2xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={label}
+            >
+              <Card className="h-full rounded-2xl transition duration-200 group-hover:-translate-y-0.5 group-hover:border-primary/30 group-hover:shadow-md">
+                <CardHeader>
+                  <span className={`mb-2 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${tone}`}>
+                    <Icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <CardTitle className="flex items-center justify-between text-base">
+                    {title}
+                    <ArrowRight className="h-4 w-4 text-muted-foreground transition group-hover:translate-x-1 group-hover:text-primary" />
+                  </CardTitle>
+                  <CardDescription className="leading-5">{detail}</CardDescription>
+                </CardHeader>
+              </Card>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
+        <Card className="rounded-2xl">
+          <CardHeader>
+            <CardTitle className="text-base">Score trend</CardTitle>
+            <CardDescription>Results from your completed practice and mock tests.</CardDescription>
           </CardHeader>
-          <CardContent className="h-56">
-            {dash?.performance?.score_trend && dash.performance.score_trend.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={dash.performance.score_trend}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Line type="monotone" dataKey="score_percentage" stroke="#4F46E5" strokeWidth={2} />
-                </LineChart>
-              </ResponsiveContainer>
+          <CardContent>
+            {scoreTrend.length ? (
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={scoreTrend} margin={{ left: 0, right: 12, top: 8, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Line type="monotone" dataKey="score_percentage" name="Score" stroke="hsl(var(--primary))" strokeWidth={2.5} dot={{ r: 3 }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
             ) : (
-              <div className="flex h-full flex-col items-center justify-center text-center text-xs text-muted-foreground">
-                <CheckCircle2 className="mb-2 h-6 w-6 text-slate-400" />
-                <p>No completed mock tests yet. Attend a mock test to view your score trend.</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  onClick={() => navigate("/dashboard/mock-tests")}
-                >
-                  Browse Mock Tests
-                </Button>
+              <div className="flex min-h-52 flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 px-5 text-center">
+                <BarChart3 className="h-8 w-8 text-muted-foreground/60" />
+                <p className="mt-3 text-sm font-medium">Your score trend will appear here</p>
+                <p className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground">
+                  Finish a practice set or mock test to build your personal progress history.
+                </p>
               </div>
             )}
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Recommended Next Actions</CardTitle>
-              <CardDescription>Prioritized from your syllabus & assessment history</CardDescription>
-            </div>
-            <Sparkles className="h-4 w-4 text-indigo-600" />
+        <Card className="rounded-2xl">
+          <CardHeader>
+            <CardTitle className="text-base">Readiness snapshot</CardTitle>
+            <CardDescription>Based on completed assessments and available syllabus coverage.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {(dash?.recommendations ?? []).slice(0, 4).map((r) => (
-              <div
-                key={r.id}
-                onClick={() => navigate(r.action_path)}
-                className="cursor-pointer rounded-lg border p-3 text-xs transition hover:border-indigo-400"
-              >
-                <p className="font-semibold">{r.title}</p>
-                <p className="mt-0.5 text-muted-foreground">{r.reason}</p>
+          <CardContent>
+            <div className="rounded-xl bg-muted/40 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Current level</p>
+              <p className="mt-2 text-xl font-semibold">
+                {dashboard?.readiness?.readiness_level?.replaceAll("_", " ") ?? "Getting started"}
+              </p>
+              <div className="mt-4 h-2 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${Math.min(100, Math.max(0, dashboard?.readiness?.readiness_score ?? 0))}%` }}
+                />
               </div>
-            ))}
-            {(dash?.achievements?.length ?? 0) > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-2">
-                {dash!.achievements!.map((a) => (
-                  <Badge key={a.achievement_type} variant="outline" className="gap-1 text-[11px]">
-                    <Award className="h-3 w-3 text-emerald-600" />
-                    {a.achievement_name}
-                  </Badge>
-                ))}
-              </div>
-            )}
+              <p className="mt-2 text-right text-xs tabular-nums text-muted-foreground">
+                {Math.round(dashboard?.readiness?.readiness_score ?? 0)} / 100
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline"
+              onClick={() => navigate("/dashboard/analytics")}
+            >
+              Explore performance details <ArrowRight className="h-4 w-4" />
+            </button>
           </CardContent>
         </Card>
-      </div>
+      </section>
     </div>
   );
 }

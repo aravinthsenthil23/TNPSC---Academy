@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!evidence-route.ts
+!upstream/
+!upstream/**
+upstream/node_modules/
+upstream/.next/
+upstream/.env*

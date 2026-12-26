@@ -2,6 +2,7 @@
 .env
 .env.local
 .env.*.local
+/infrastructure/vane/local-state/
 
 # Python
 __pycache__/
@@ -18,6 +19,7 @@ htmlcov/
 
 # Node / Frontend
 node_modules/
+.vite/
 frontend/dist/
 frontend/coverage/
 *.local
@@ -29,6 +31,9 @@ frontend/coverage/
 Thumbs.db
 
 # Docker / Local Data
+backend/data/tnpsc-staging/
+backend/data/mock-test-papers/
+backend/data/vane/
 postgres_data/
 redis_data/
 minio_data/

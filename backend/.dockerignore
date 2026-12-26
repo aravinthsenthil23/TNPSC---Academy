@@ -5,3 +5,10 @@ __pycache__
 .ruff_cache
 .venv
 venv
+.env
+.env.*
+*.db
+tests
+data/mock-test-papers
+data/vane
+data/tnpsc-staging

@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+﻿import type { LucideIcon } from "lucide-react";
 import {
   Award,
   BarChart3,
@@ -9,7 +9,6 @@ import {
   CalendarClock,
   CalendarDays,
   ClipboardCheck,
-  Compass,
   Cpu,
   FileCheck2,
   FileSpreadsheet,
@@ -21,8 +20,10 @@ import {
   Newspaper,
   ScrollText,
   Settings,
+  ScanLine,
   Sliders,
   UserCheck,
+  UserCircle2,
   Users,
 } from "lucide-react";
 
@@ -42,6 +43,14 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
     path: "/dashboard",
     icon: LayoutDashboard,
     keywords: ["home", "summary", "overview"],
+    isAvailable: true,
+  },
+  {
+    id: "scan-practice",
+    labelKey: "nav.scanPractice",
+    path: "/dashboard/scan-practice",
+    icon: ScanLine,
+    keywords: ["scan", "upload", "paper", "ocr", "practice", "answer"],
     isAvailable: true,
   },
   {
@@ -101,11 +110,11 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
     isAvailable: true,
   },
   {
-    id: "my-learning",
-    labelKey: "nav.myLearning",
-    path: "/dashboard/my-learning",
-    icon: Compass,
-    keywords: ["my learning", "profile", "goals", "onboarding", "next action"],
+    id: "profile",
+    labelKey: "nav.profile",
+    path: "/dashboard/profile",
+    icon: UserCircle2,
+    keywords: ["profile", "personal details", "district", "exam target"],
     isAvailable: true,
   },
   {

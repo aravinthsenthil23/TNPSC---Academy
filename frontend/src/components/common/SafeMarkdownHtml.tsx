@@ -8,24 +8,25 @@ interface SafeMarkdownHtmlProps {
   className?: string;
 }
 
-function renderKatexInlineOrBlock(text: string): string {
-  // Block math $$...$$
-  let out = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr: string) => {
-    try {
-      return katex.renderToString(expr.trim(), { displayMode: true, throwOnError: false });
-    } catch {
-      return `<code>${expr}</code>`;
-    }
-  });
+function unescapeMathEntities(expr: string): string {
+  return expr
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function renderKatexInline(text: string): string {
   // Inline math $...$
-  out = out.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
+  return text.replace(/\$([^$\n]+?)\$/g, (_, expr: string) => {
     try {
-      return katex.renderToString(expr.trim(), { displayMode: false, throwOnError: false });
+      return katex.renderToString(unescapeMathEntities(expr).trim(), {
+        displayMode: false,
+        throwOnError: false,
+      });
     } catch {
       return `<code>${expr}</code>`;
     }
   });
-  return out;
 }
 
 function markdownToHtml(md: string): string {
@@ -45,8 +46,25 @@ function markdownToHtml(md: string): string {
     return `@@CODEBLOCK_${idx}@@`;
   });
 
-  // Render KaTeX before inline markdown
-  text = renderKatexInlineOrBlock(text);
+  // Extract block math $$...$$ before line-splitting so multi-line KaTeX HTML isn't wrapped in <p>
+  const mathBlocks: string[] = [];
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr: string) => {
+    const idx = mathBlocks.length;
+    let rendered: string;
+    try {
+      rendered = katex.renderToString(unescapeMathEntities(expr).trim(), {
+        displayMode: true,
+        throwOnError: false,
+      });
+    } catch {
+      rendered = `<code>${expr}</code>`;
+    }
+    mathBlocks.push(`<div class="my-2 overflow-x-auto">${rendered}</div>`);
+    return `\n@@MATHBLOCK_${idx}@@\n`;
+  });
+
+  // Render inline KaTeX before inline markdown
+  text = renderKatexInline(text);
 
   const lines = text.split("\n");
   const htmlLines: string[] = [];
@@ -70,7 +88,7 @@ function markdownToHtml(md: string): string {
     const line = lines[i];
     const trimmed = line.trim();
 
-    if (trimmed.startsWith("@@CODEBLOCK_")) {
+    if (trimmed.startsWith("@@CODEBLOCK_") || trimmed.startsWith("@@MATHBLOCK_")) {
       flushList();
       flushTable();
       htmlLines.push(trimmed);
@@ -152,6 +170,9 @@ function markdownToHtml(md: string): string {
 
   codeBlocks.forEach((block, idx) => {
     joined = joined.replace(`@@CODEBLOCK_${idx}@@`, block);
+  });
+  mathBlocks.forEach((block, idx) => {
+    joined = joined.replace(`@@MATHBLOCK_${idx}@@`, block);
   });
 
   return joined;

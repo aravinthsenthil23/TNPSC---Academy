@@ -120,6 +120,9 @@ from app.models.pyq import (
     QuestionExplanationSource,
     QuestionMedia,
 )
+from app.models.practice import ScanPracticeAttempt
+from app.models.tnpsc import TNPSCIngestionChunk, TNPSCPaper, TNPSCQuestion, TNPSCQuestionAppearance
+from app.models.tnpsc_scraper import TNPSCScrapedDocument, TNPSCScrapeRun
 from app.models.rbac import (
     ROLE_PERMISSION_MAP,
     Permission,
@@ -240,6 +243,13 @@ __all__ = [
     "ProcessingStatus",
     "QuestionExplanation",
     "QuestionExplanationSource",
+    "ScanPracticeAttempt",
+    "TNPSCIngestionChunk",
+    "TNPSCPaper",
+    "TNPSCQuestion",
+    "TNPSCQuestionAppearance",
+    "TNPSCScrapedDocument",
+    "TNPSCScrapeRun",
     "QuestionMedia",
     "ROLE_PERMISSION_MAP",
     "RagEvalCase",

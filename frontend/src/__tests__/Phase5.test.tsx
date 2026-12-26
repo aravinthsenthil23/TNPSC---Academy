@@ -8,10 +8,10 @@ import { ToastProvider } from "@/contexts/ToastContext";
 import "@/i18n";
 import { AdminExamBuilderAndResultsPage } from "@/pages/admin/AdminExamBuilderAndResultsPage";
 import { AdminQuestionBankPage } from "@/pages/admin/AdminQuestionBankPage";
-import { ExamInstructionsPage } from "@/pages/student/ExamInstructionsPage";
-import { ExamResultAndReviewPage } from "@/pages/student/ExamResultAndReviewPage";
-import { ExamRunnerPage } from "@/pages/student/ExamRunnerPage";
-import { MockTestsDashboardPage } from "@/pages/student/MockTestsDashboardPage";
+import { ExamInstructionsPage } from "@/features/mock-tests/pages/ExamInstructionsPage";
+import { ExamResultAndReviewPage } from "@/features/mock-tests/pages/ExamResultAndReviewPage";
+import { ExamRunnerPage } from "@/features/mock-tests/pages/ExamRunnerPage";
+import { MockTestsDashboardPage } from "@/features/mock-tests/pages/MockTestsDashboardPage";
 
 function wrapWithProviders(ui: React.ReactNode, initialRoute = "/", pathPattern = "*") {
   return render(
@@ -34,6 +34,9 @@ describe("TNPSC AI Academy Phase 5 UI", () => {
     vi.restoreAllMocks();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith("/tests/practice-pool")) {
+        return new Response(JSON.stringify({ success: true, data: { eligible_questions: 0 } }), { status: 200 });
+      }
 
       if (url.endsWith("/auth/me")) {
         return new Response(
@@ -327,10 +330,18 @@ describe("TNPSC AI Academy Phase 5 UI", () => {
 
   it("renders Student Mock Tests Dashboard with real test cards", async () => {
     wrapWithProviders(<MockTestsDashboardPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Available Tests" }));
     await waitFor(() => {
       expect(screen.getByText(/TNPSC Group IV Polity Mock/i)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Start Test/i })).toBeInTheDocument();
     });
+  });
+
+  it("blocks scored practice when the reviewed question pool is empty", async () => {
+    wrapWithProviders(<MockTestsDashboardPage />);
+    await waitFor(() => expect(screen.getByText(/No questions currently meet the scored-test review standard/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Create test & review instructions/ })).toBeDisabled();
+    expect(screen.getByLabelText(/Questions \(1/)).toHaveValue(10);
   });
 
   it("renders Examination Instructions and enables Begin Examination upon acknowledgment", async () => {

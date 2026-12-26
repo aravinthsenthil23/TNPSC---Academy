@@ -19,14 +19,10 @@ from app.models.pyq import (
     QuestionExplanation,
 )
 from app.models.student_learning import (
-    Bookmark,
     ContentFeedback,
-    Flashcard,
     FlashcardDeck,
     FlashcardReview,
-    PersonalNote,
     ReadingProgress,
-    StudentHighlight,
 )
 from app.schemas.common import ApiResponse, PaginatedData
 from app.schemas.learning import (

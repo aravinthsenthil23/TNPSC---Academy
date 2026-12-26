@@ -20,7 +20,7 @@ from app.models.analytics import LearningSession, StudentSubjectMetric, TopicMas
 from app.models.exam_attempt import AttemptStatus, ExamAttempt, ExamResult
 from app.models.learning import StudyMaterial
 from app.models.student_learning import FlashcardReview, ReadingProgress
-from app.models.syllabus import ExamCategory, Subject, SyllabusVersion, Topic, Unit
+from app.models.syllabus import ExamCategory, SyllabusVersion, Topic, Unit
 from app.models.user import User
 
 IST_TZ = ZoneInfo("Asia/Kolkata")

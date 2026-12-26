@@ -6,8 +6,8 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Inter"', '"Noto Sans Tamil"', "system-ui", "sans-serif"],
-        tamil: ['"Noto Sans Tamil"', '"Inter"', "system-ui", "sans-serif"],
+        sans: ['-apple-system', '"BlinkMacSystemFont"', '"SF Pro Text"', '"SF Pro Display"', '"Inter"', '"Noto Sans Tamil"', "system-ui", "sans-serif"],
+        tamil: ['"Noto Sans Tamil"', '-apple-system', '"Inter"', "system-ui", "sans-serif"],
       },
       colors: {
         border: "hsl(var(--border))",

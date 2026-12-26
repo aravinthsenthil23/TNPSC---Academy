@@ -11,7 +11,6 @@ from app.api.deps import AuthContext, require_permissions
 from app.db.session import get_db
 from app.models.exam_attempt import (
     AttemptActivityLog,
-    DescriptiveSubmission,
     ExamAttempt,
     ExamResult,
 )
@@ -19,7 +18,6 @@ from app.models.mock_exam import TestTemplate, TestVersion
 from app.models.question_bank import (
     QuestionBank,
     QuestionGenerationJob,
-    QuestionImportJob,
     QuestionStatistic,
 )
 from app.models.rbac import PermissionKey

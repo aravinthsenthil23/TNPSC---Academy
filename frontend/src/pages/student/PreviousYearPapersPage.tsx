@@ -3,8 +3,12 @@ import {
   BarChart3,
   Bookmark,
   CheckCircle2,
+  CircleAlert,
   ExternalLink,
   FileSpreadsheet,
+  Globe2,
+  LoaderCircle,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import {
@@ -32,12 +36,54 @@ import type {
   PYQTrendsReport,
   QuestionExplanation,
 } from "@/types";
+import type { DiscoveredDocType, DiscoveredPaperSearch } from "@/services/api/research.api";
+import type { TnpscPaperItem, TnpscQuestionItem } from "@/services/api/tnpsc.api";
+
+function getSafeHostname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function normalizeTnpscOptions(
+  options: TnpscQuestionItem["options"]
+): Array<{ label: string; text: string }> {
+  if (!options) return [];
+  const readOptionText = (value: unknown): string => {
+    if (typeof value === "string" || typeof value === "number") return String(value);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+    const localized = value as Record<string, unknown>;
+    for (const key of ["en", "text_en", "text", "ta", "text_ta"]) {
+      if (typeof localized[key] === "string" && localized[key].trim()) {
+        return localized[key].trim();
+      }
+    }
+    return "";
+  };
+  if (Array.isArray(options)) {
+    return options.map((opt, idx) => ({
+      label: String(opt.label ?? opt.option_label ?? String.fromCharCode(65 + idx)),
+      text: readOptionText(opt.text ?? opt.text_en ?? opt.text_ta),
+    }));
+  }
+  return Object.entries(options).map(([label, text]) => ({
+    label,
+    text: readOptionText(text),
+  }));
+}
 
 export function PreviousYearPapersPage() {
   const { toast } = useToast();
-  const [tab, setTab] = useState<"papers" | "trends" | "viewer">("papers");
+  const [tab, setTab] = useState<"papers" | "discover" | "trends" | "viewer">(() =>
+    new URLSearchParams(window.location.search).get("tab") === "discover" ? "discover" : "papers"
+  );
   const [exams, setExams] = useState<ExamCategory[]>([]);
   const [papers, setPapers] = useState<PreviousYearPaper[]>([]);
+  const [tnpscPapers, setTnpscPapers] = useState<TnpscPaperItem[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [trends, setTrends] = useState<PYQTrendsReport | null>(null);
 
   // Filters
@@ -48,31 +94,79 @@ export function PreviousYearPapersPage() {
 
   // Selected Paper Split-Screen State
   const [activePaper, setActivePaper] = useState<PreviousYearPaper | null>(null);
+  const [activeTnpscPaper, setActiveTnpscPaper] = useState<TnpscPaperItem | null>(null);
+  const [tnpscQuestions, setTnpscQuestions] = useState<TnpscQuestionItem[]>([]);
   const [questions, setQuestions] = useState<PYQQuestion[]>([]);
   const [answerKeys, setAnswerKeys] = useState<OfficialAnswerKey[]>([]);
   const [selectedKeyId, setSelectedKeyId] = useState<string>("");
   const [explanations, setExplanations] = useState<Record<string, QuestionExplanation | null>>({});
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [discoverQuery, setDiscoverQuery] = useState("Group 4");
+  const [discoverYear, setDiscoverYear] = useState("");
+  const [discoverDocType, setDiscoverDocType] = useState<DiscoveredDocType>("question_paper");
+  const [discovery, setDiscovery] = useState<DiscoveredPaperSearch | null>(null);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
 
   const loadList = useCallback(async () => {
-    try {
-      const [exList, pypRes] = await Promise.all([
-        apiClient.listPublishedExams(),
-        apiClient.listPublishedPyqPapers({
-          exam_category_id: examId || undefined,
-          examination_year: yearFilter ? Number(yearFilter) : undefined,
-          paper_type: paperType || undefined,
-          search: search.trim() || undefined,
-        }),
-      ]);
-      setExams(exList);
-      setPapers(pypRes.items);
-    } catch (err) {
+    setListLoading(true);
+    setListError(null);
+    const parsedYear = yearFilter ? Number(yearFilter) : undefined;
+    const validYear = parsedYear && Number.isFinite(parsedYear) ? parsedYear : undefined;
+
+    const [examsRes, papersRes, tnpscRes] = await Promise.allSettled([
+      apiClient.listPublishedExams(),
+      apiClient.listPublishedPyqPapers({
+        exam_category_id: examId || undefined,
+        examination_year: validYear,
+        paper_type: paperType || undefined,
+        search: search.trim() || undefined,
+      }),
+      apiClient.listTnpscPapers({
+        year: validYear,
+      }),
+    ]);
+
+    if (examsRes.status === "fulfilled" && Array.isArray(examsRes.value)) {
+      setExams(examsRes.value);
+    }
+
+    if (papersRes.status === "fulfilled" && Array.isArray(papersRes.value?.items)) {
+      setPapers(papersRes.value.items);
+    } else {
+      setPapers([]);
+    }
+
+    if (tnpscRes.status === "fulfilled" && Array.isArray(tnpscRes.value?.items)) {
+      const q = search.trim().toLowerCase();
+      const filtered = q
+        ? tnpscRes.value.items.filter(
+            (item) =>
+              item.paper_name.toLowerCase().includes(q) ||
+              item.exam.toLowerCase().includes(q) ||
+              (item.subject_code ?? "").toLowerCase().includes(q)
+          )
+        : tnpscRes.value.items;
+      setTnpscPapers(filtered);
+    } else {
+      setTnpscPapers([]);
+    }
+
+    if (papersRes.status === "rejected" && tnpscRes.status === "rejected") {
+      const reason = papersRes.reason;
+      const msg =
+        reason instanceof ApiClientError
+          ? reason.message
+          : "Unable to load previous year papers. Verify that the backend API is running.";
+      setListError(msg);
       toast({
         variant: "error",
         title: "Failed to load previous year papers",
-        description: err instanceof ApiClientError ? err.message : undefined,
+        description: msg,
       });
     }
+
+    setListLoading(false);
   }, [examId, paperType, search, toast, yearFilter]);
 
   useEffect(() => {
@@ -92,8 +186,15 @@ export function PreviousYearPapersPage() {
   }, [loadTrends, tab]);
 
   const openSplitViewer = async (paper: PreviousYearPaper) => {
+    setActiveTnpscPaper(null);
+    setTnpscQuestions([]);
     setActivePaper(paper);
+    setQuestions([]);
+    setAnswerKeys([]);
+    setSelectedKeyId("");
+    setExplanations({});
     setTab("viewer");
+    setViewerLoading(true);
     try {
       const [qs, aks] = await Promise.all([
         apiClient.getPublishedPyqQuestions(paper.id),
@@ -101,13 +202,44 @@ export function PreviousYearPapersPage() {
       ]);
       setQuestions(qs);
       setAnswerKeys(aks);
-      if (aks.length > 0) setSelectedKeyId(aks[0].id);
+      setSelectedKeyId(aks.length > 0 ? aks[0].id : "");
     } catch (err) {
       toast({
         variant: "error",
         title: "Unable to load question paper details",
         description: err instanceof ApiClientError ? err.message : undefined,
       });
+    } finally {
+      setViewerLoading(false);
+    }
+  };
+
+  const openTnpscViewer = async (paper: TnpscPaperItem) => {
+    setActivePaper(null);
+    setQuestions([]);
+    setAnswerKeys([]);
+    setSelectedKeyId("");
+    setExplanations({});
+    setActiveTnpscPaper(paper);
+    setTnpscQuestions([]);
+    setTab("viewer");
+    setViewerLoading(true);
+    try {
+      const res = await apiClient.listTnpscQuestions({
+        exam: paper.exam,
+        year: paper.year ?? undefined,
+        paper_id: paper.id,
+        limit: 100,
+      });
+      setTnpscQuestions(res.items);
+    } catch (err) {
+      toast({
+        variant: "error",
+        title: "Unable to load canonical TNPSC questions",
+        description: err instanceof ApiClientError ? err.message : undefined,
+      });
+    } finally {
+      setViewerLoading(false);
     }
   };
 
@@ -128,6 +260,29 @@ export function PreviousYearPapersPage() {
 
   const activeKey = answerKeys.find((k) => k.id === selectedKeyId) ?? null;
   const answerByQuestion = new Map(activeKey?.items.map((it) => [it.question_id, it]) ?? []);
+
+  const discoverPapers = async () => {
+    const query = discoverQuery.trim();
+    if (query.length < 3) {
+      setDiscoverError("Enter an examination or paper name with at least three characters.");
+      return;
+    }
+    setDiscoverLoading(true);
+    setDiscoverError(null);
+    try {
+      setDiscovery(
+        await apiClient.discoverPreviousPapers(
+          query,
+          discoverYear ? Number(discoverYear) : undefined,
+          discoverDocType
+        )
+      );
+    } catch (err) {
+      setDiscoverError(err instanceof ApiClientError ? err.message : "Research services could not be reached.");
+    } finally {
+      setDiscoverLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -152,13 +307,21 @@ export function PreviousYearPapersPage() {
           </Button>
           <Button
             size="sm"
+            variant={tab === "discover" ? "accent" : "outline"}
+            onClick={() => setTab("discover")}
+          >
+            <Globe2 className="h-3.5 w-3.5" />
+            Discover Official Papers
+          </Button>
+          <Button
+            size="sm"
             variant={tab === "trends" ? "accent" : "outline"}
             onClick={() => setTab("trends")}
           >
             <BarChart3 className="h-3.5 w-3.5" />
             Historical Trends
           </Button>
-          {activePaper && (
+          {(activePaper || activeTnpscPaper) && (
             <Button
               size="sm"
               variant={tab === "viewer" ? "accent" : "outline"}
@@ -219,79 +382,295 @@ export function PreviousYearPapersPage() {
             </CardContent>
           </Card>
 
-          {papers.length === 0 ? (
+          {listError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            >
+              <span className="flex items-center gap-2">
+                <CircleAlert className="h-4 w-4 shrink-0" />
+                {listError}
+              </span>
+              <Button size="sm" variant="outline" onClick={() => void loadList()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {listLoading ? (
+            <Card>
+              <CardContent className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Loading previous year question papers...
+              </CardContent>
+            </Card>
+          ) : papers.length === 0 && tnpscPapers.length === 0 ? (
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">No Published Question Papers</CardTitle>
                 <CardDescription>
-                  No verified official previous year papers matched your filters yet.
+                  No verified official previous year papers matched your filters yet. You can also
+                  search government portals from the <strong>Discover Official Papers</strong> tab
+                  or upload a scanned paper in <strong>Scan Practice</strong>.
                 </CardDescription>
               </CardHeader>
             </Card>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {papers.map((paper) => (
-                <Card key={paper.id}>
-                  <CardHeader className="pb-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <CardTitle className="text-base">{paper.title}</CardTitle>
-                        <CardDescription className="text-xs">
-                          Year: {paper.examination_year ?? "-"} · Code:{" "}
-                          {paper.paper_code ?? "-"} · {paper.paper_type}
-                        </CardDescription>
-                      </div>
-                      <Badge variant="success">{paper.verification_status}</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-3 text-xs">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="outline">{paper.language.toUpperCase()}</Badge>
-                      <Badge variant="muted">{paper.source_authority}</Badge>
-                      {paper.question_count != null && (
-                        <Badge variant="accent">{paper.question_count} Questions</Badge>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="accent"
-                        onClick={() => void openSplitViewer(paper)}
-                      >
-                        Open Question Paper &amp; Key
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          void apiClient
-                            .createBookmark({
-                              resource_type: "QUESTION_PAPER",
-                              resource_id: paper.id,
-                              title_snapshot: paper.title,
-                            })
-                            .then(() => toast({ variant: "success", title: "Paper bookmarked" }))
-                            .catch(() => toast({ variant: "info", title: "Already bookmarked" }))
-                        }
-                      >
-                        <Bookmark className="h-3.5 w-3.5" />
-                      </Button>
-                      {paper.source_url && (
-                        <a
-                          href={paper.source_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-8 items-center gap-1 rounded border px-2 text-accent hover:underline"
-                        >
-                          Official Source <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+            <div className="space-y-6">
+              {papers.length > 0 && (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {papers.map((paper) => (
+                    <Card key={paper.id}>
+                      <CardHeader className="pb-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <CardTitle className="text-base">{paper.title}</CardTitle>
+                            <CardDescription className="text-xs">
+                              Year: {paper.examination_year ?? "-"} · Code:{" "}
+                              {paper.paper_code ?? "-"} · {paper.paper_type}
+                            </CardDescription>
+                          </div>
+                          <Badge variant="success">{paper.verification_status}</Badge>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-3 text-xs">
+                        <div className="flex flex-wrap gap-1.5">
+                          <Badge variant="outline">{paper.language.toUpperCase()}</Badge>
+                          <Badge variant="muted">{paper.source_authority}</Badge>
+                          {paper.question_count != null && (
+                            <Badge variant="accent">{paper.question_count} Questions</Badge>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            size="sm"
+                            variant="accent"
+                            onClick={() => void openSplitViewer(paper)}
+                          >
+                            Open Question Paper &amp; Key
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void apiClient
+                                .createBookmark({
+                                  resource_type: "QUESTION_PAPER",
+                                  resource_id: paper.id,
+                                  title_snapshot: paper.title,
+                                })
+                                .then(() => toast({ variant: "success", title: "Paper bookmarked" }))
+                                .catch(() => toast({ variant: "info", title: "Already bookmarked" }))
+                            }
+                          >
+                            <Bookmark className="h-3.5 w-3.5" />
+                          </Button>
+                          {paper.source_url && (
+                            <a
+                              href={paper.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-8 items-center gap-1 rounded border px-2 text-accent hover:underline"
+                            >
+                              Official Source <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              )}
+
+              {tnpscPapers.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold tracking-tight text-foreground">
+                      Canonical TNPSC Ingested Bank ({tnpscPapers.length})
+                    </h2>
+                  </div>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {tnpscPapers.map((paper) => (
+                      <Card key={paper.id}>
+                        <CardHeader className="pb-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <CardTitle className="text-base">{paper.paper_name}</CardTitle>
+                              <CardDescription className="text-xs">
+                                {paper.exam} · Year: {paper.year ?? "-"} · Code:{" "}
+                                {paper.subject_code ?? "-"}
+                              </CardDescription>
+                            </div>
+                            <Badge variant="outline">{paper.key_status}</Badge>
+                          </div>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-xs">
+                          <div className="flex flex-wrap gap-1.5">
+                            <Badge variant="muted">{paper.ingestion_status}</Badge>
+                            {paper.chunks.done > 0 && (
+                              <Badge variant="success">{paper.chunks.done} chunks ready</Badge>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              variant="accent"
+                              onClick={() => void openTnpscViewer(paper)}
+                            >
+                              Browse Extracted Questions
+                            </Button>
+                            {paper.canonical_url && paper.source_type === "user_supplied_ocr" && (
+                              <Badge variant="outline">User supplied · OCR review</Badge>
+                            )}
+                            {paper.canonical_url && paper.source_type !== "user_supplied_ocr" && (
+                              <a
+                                href={paper.canonical_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex h-8 items-center gap-1 rounded border px-2 text-accent hover:underline"
+                              >
+                                {paper.source_type === "user_supplied_ocr" ? "User supplied · OCR review" : "Official Source"} <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
+        </div>
+      )}
+
+      {tab === "discover" && (
+        <div className="space-y-4">
+          <Card className="rounded-2xl">
+            <CardHeader>
+              <CardTitle className="text-base">Search official TNPSC paper sources</CardTitle>
+              <CardDescription>
+                Search with SearXNG and Degoog. Results are restricted to TNPSC and Tamil Nadu Government domains; Crawl4AI
+                reads the top source pages when the research stack is enabled.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-[1fr_170px_130px_auto]">
+                <Input
+                  value={discoverQuery}
+                  onChange={(event) => setDiscoverQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void discoverPapers();
+                  }}
+                  placeholder="Group 1, Group 2, Group 4, Civil..."
+                  aria-label="Search official previous year papers"
+                />
+                <select
+                  aria-label="Document type"
+                  value={discoverDocType}
+                  onChange={(event) => setDiscoverDocType(event.target.value as DiscoveredDocType)}
+                  className="h-10 rounded-md border border-input bg-background px-2.5 text-xs"
+                >
+                  <option value="question_paper">Question Papers</option>
+                  <option value="final_key">Final Answer Keys</option>
+                  <option value="tentative_key">Tentative Answer Keys</option>
+                  <option value="all">All Official Docs</option>
+                </select>
+                <Input
+                  value={discoverYear}
+                  onChange={(event) => setDiscoverYear(event.target.value)}
+                  type="number"
+                  min={1990}
+                  max={2100}
+                  placeholder="Year (optional)"
+                  aria-label="Filter official paper search by year"
+                />
+                <Button onClick={() => void discoverPapers()} disabled={discoverLoading}>
+                  <Search className="h-4 w-4" />
+                  {discoverLoading ? "Searching…" : "Search sources"}
+                </Button>
+              </div>
+              {discoverError && (
+                <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive" role="alert">
+                  {discoverError}
+                </p>
+              )}
+              {discovery && (
+                <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-xs text-muted-foreground" aria-live="polite">
+                  <span>Search providers:</span>
+                  {discovery.providers.map((provider) => <Badge key={provider} variant="outline">{provider}</Badge>)}
+                  {discovery.unavailable_providers.map((provider) => (
+                    <Badge key={provider} variant="warning">{provider} unavailable</Badge>
+                  ))}
+                  <span className="sm:ml-auto">
+                    {discovery.scrape_status === "complete"
+                      ? `Crawl4AI read ${discovery.scraped_count} official pages`
+                      : discovery.scrape_status === "crawler_unavailable"
+                        ? "Crawl4AI is unavailable; showing indexed result details"
+                        : "Official search results"}
+                  </span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {discovery && discovery.results.length === 0 && (
+            <Card className="rounded-2xl">
+              <CardContent className="py-10 text-center">
+                <Globe2 className="mx-auto h-8 w-8 text-muted-foreground/60" />
+                {discovery.providers.length === 0 && discovery.unavailable_providers.length > 0 ? (
+                  <>
+                    <p className="mt-3 text-sm font-medium">Research search services are offline</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Could not reach {discovery.unavailable_providers.join(" or ")}. Start the
+                      research stack with <code>docker compose --profile research up -d</code>, then
+                      retry.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-3 text-sm font-medium">No official paper sources found</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Try a broader query (for example &ldquo;Group 4&rdquo; or &ldquo;Group 2&rdquo;)
+                      or remove the year filter.
+                    </p>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            {discovery?.results.map((result) => (
+              <Card key={result.url} className="rounded-2xl">
+                <CardHeader className="pb-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <CardTitle className="text-sm leading-5">{result.title}</CardTitle>
+                      <CardDescription className="mt-1 break-all text-[11px]">{getSafeHostname(result.url)}</CardDescription>
+                    </div>
+                    <Badge variant="success">Official domain</Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {result.pdf_candidate && <Badge variant="accent">PDF paper</Badge>}
+                    {result.engines.map((engine) => <Badge key={engine} variant="outline">{engine}</Badge>)}
+                  </div>
+                  <p className="leading-5 text-muted-foreground">{result.scraped_excerpt || result.snippet || "No preview text was provided by the source."}</p>
+                  <a
+                    href={result.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-medium text-primary hover:bg-muted"
+                  >
+                    Open official source <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
         </div>
       )}
 
@@ -353,12 +732,16 @@ export function PreviousYearPapersPage() {
                   )}
                 </div>
                 <CardDescription className="text-xs">
-                  Tentative and final keys are tracked separately. Future Phase 5 will enable
-                  attempting this paper as a timed mock test.
+                  Tentative and final official answer keys are tracked separately for verification.
                 </CardDescription>
               </CardHeader>
               <CardContent className="max-h-[68vh] space-y-3 overflow-y-auto text-xs">
-                {questions.length === 0 ? (
+                {viewerLoading ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                    Loading questions and answer keys...
+                  </div>
+                ) : questions.length === 0 ? (
                   <p className="text-muted-foreground">
                     No structured questions have been extracted for this paper yet.
                   </p>
@@ -440,6 +823,75 @@ export function PreviousYearPapersPage() {
             </Card>
           </div>
         </div>
+      )}
+
+      {tab === "viewer" && activeTnpscPaper && (
+        <Card className="rounded-2xl">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base">{activeTnpscPaper.paper_name}</CardTitle>
+                <CardDescription className="text-xs">
+                  {activeTnpscPaper.exam} · Year: {activeTnpscPaper.year ?? "-"} · Key status:{" "}
+                  {activeTnpscPaper.key_status}
+                </CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setTab("papers")}>
+                Back to Papers Archive
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="max-h-[70vh] space-y-3 overflow-y-auto text-xs">
+            {viewerLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Loading canonical questions...
+              </div>
+            ) : tnpscQuestions.length === 0 ? (
+              <p className="text-muted-foreground">
+                {activeTnpscPaper?.source_type === "user_supplied_ocr"
+                  ? "Question records were imported for this paper, but they are not yet available in the public question list."
+                  : "No extracted questions are available for this paper yet."}
+              </p>
+            ) : (
+              tnpscQuestions.map((q, idx) => (
+                <div key={q.id} className="rounded-md border p-3">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">Q{idx + 1}.</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {q.needs_review && <Badge variant="warning">OCR review needed</Badge>}
+                      {q.correct_option && (
+                        <Badge variant="success">
+                          <CheckCircle2 className="mr-1 h-3 w-3" />
+                          Answer: {q.correct_option}
+                        </Badge>
+                      )}
+                      <Badge variant="outline">{q.key_status}</Badge>
+                    </div>
+                  </div>
+                  {q.question_en && <p className="text-sm">{q.question_en}</p>}
+                  {q.question_ta && (
+                    <p className="mt-1 text-sm text-muted-foreground">{q.question_ta}</p>
+                  )}
+                  {q.needs_review && (
+                    <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                      OCR wording or options are unverified. This question is excluded from scored mock tests until reviewed.
+                    </p>
+                  )}
+                  {normalizeTnpscOptions(q.options).length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {normalizeTnpscOptions(q.options).map((opt) => (
+                        <li key={opt.label} className="rounded bg-muted/40 px-2 py-1">
+                          <strong>({opt.label})</strong> {opt.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {tab === "trends" && trends && (

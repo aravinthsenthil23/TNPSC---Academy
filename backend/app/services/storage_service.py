@@ -3,6 +3,7 @@
 from datetime import timedelta
 import io
 from pathlib import Path
+import tempfile
 import uuid
 
 from minio import Minio
@@ -20,7 +21,7 @@ ALLOWED_IMAGE_SIGNATURES: dict[str, tuple[str, str]] = {
     "webp": ("image/webp", "webp"),
 }
 
-LOCAL_FALLBACK_DIR = Path("/tmp/tnpsc_storage_fallback")
+LOCAL_FALLBACK_DIR = Path(tempfile.gettempdir()) / "tnpsc_storage_fallback"
 
 
 def detect_image_type(data: bytes) -> tuple[str, str] | None:

@@ -1,0 +1,50 @@
+{
+  "source_records": 1100,
+  "normalized_groups": 1094,
+  "merged_groups": 3,
+  "merged_groups_with_distinct_raw_content": 3,
+  "conflicting_appearances": [
+    [
+      {
+        "file": "10_09_2019_GS.pdf",
+        "number": 130
+      },
+      {
+        "file": "CCS4T_2022_OPT.pdf",
+        "number": 116
+      },
+      {
+        "file": "CCS4T_2022_OPT.pdf",
+        "number": 170
+      },
+      {
+        "file": "CCS4T_2022_OPT.pdf",
+        "number": 171
+      },
+      {
+        "file": "CCS4T_2022_OPT.pdf",
+        "number": 196
+      }
+    ],
+    [
+      {
+        "file": "10_09_2019_GT.pdf",
+        "number": 19
+      },
+      {
+        "file": "07_2025_GENEAL_TAMIL_GS.pdf",
+        "number": 54
+      }
+    ],
+    [
+      {
+        "file": "01_2024_GR_IV_GENERAL_TAMIL.pdf",
+        "number": 13
+      },
+      {
+        "file": "01_2024_GR_IV_GENERAL_TAMIL.pdf",
+        "number": 58
+      }
+    ]
+  ]
+}

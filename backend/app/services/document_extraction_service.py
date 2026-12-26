@@ -14,6 +14,9 @@ import openpyxl
 from PIL import Image, ImageOps
 import pytesseract
 
+import threading
+from typing import Any
+
 from app.core.config import get_settings
 from app.core.exceptions import AppException
 from app.core.logging import get_logger
@@ -158,6 +161,144 @@ def validate_uploaded_document(filename: str, content: bytes) -> tuple[str, str,
     return ext, mime_type, checksum
 
 
+_paddle_lock = threading.Lock()
+_paddle_instance: Any = None
+_paddle_init_failed = False
+
+
+def _get_paddle_ocr() -> Any:
+    """Lazy thread-safe singleton for PaddleOCR (supports v3.x and v2.x APIs)."""
+    global _paddle_instance, _paddle_init_failed
+    if _paddle_instance is not None:
+        return _paddle_instance
+    if _paddle_init_failed:
+        return None
+    with _paddle_lock:
+        if _paddle_instance is not None:
+            return _paddle_instance
+        if _paddle_init_failed:
+            return None
+        try:
+            from paddleocr import PaddleOCR  # type: ignore[import-not-found]
+        except ImportError:
+            logger.info("paddleocr is not installed; falling back to Tesseract OCR")
+            _paddle_init_failed = True
+            return None
+
+        settings = get_settings()
+        lang = settings.PADDLEOCR_LANG.strip() or "ta"
+        use_angle = bool(settings.PADDLEOCR_USE_ANGLE_CLS)
+        use_gpu = bool(settings.PADDLEOCR_USE_GPU)
+        try:
+            # PaddleOCR v3.x uses `device` & `use_textline_orientation`; v2.x uses `use_gpu` & `use_angle_cls`.
+            try:
+                _paddle_instance = PaddleOCR(
+                    lang=lang,
+                    use_textline_orientation=use_angle,
+                    device="gpu" if use_gpu else "cpu",
+                )
+            except TypeError:
+                _paddle_instance = PaddleOCR(
+                    lang=lang,
+                    use_angle_cls=use_angle,
+                    use_gpu=use_gpu,
+                    show_log=False,
+                )
+            return _paddle_instance
+        except Exception as exc:
+            logger.warning(
+                "PaddleOCR initialization failed; falling back to Tesseract OCR",
+                extra={"extra_fields": {"error": str(exc)}},
+            )
+            _paddle_init_failed = True
+            return None
+
+
+def _parse_paddle_output(result: Any) -> tuple[str, float, bool]:
+    """Extract normalized text and 0-100 confidence score from PaddleOCR v3.x or v2.x output."""
+    lines: list[str] = []
+    confs: list[float] = []
+
+    if not result:
+        return "", 0.0, True
+
+    items = result if isinstance(result, list) else [result]
+    for page in items:
+        if page is None:
+            continue
+        # PaddleOCR v3.x: dict / OCRResult exposing `rec_texts` and `rec_scores`.
+        if isinstance(page, dict) or hasattr(page, "get"):
+            rec_texts = page.get("rec_texts") or []
+            rec_scores = page.get("rec_scores") or []
+            for idx, txt in enumerate(rec_texts):
+                t_clean = str(txt).strip()
+                if t_clean:
+                    lines.append(t_clean)
+                    if idx < len(rec_scores):
+                        try:
+                            score = float(rec_scores[idx])
+                            confs.append(score * 100.0 if score <= 1.0 else score)
+                        except (TypeError, ValueError):
+                            pass
+            continue
+        # PaddleOCR v2.x: list of `[box, (text, confidence)]`.
+        if isinstance(page, list):
+            for entry in page:
+                if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+                    continue
+                rec = entry[1]
+                if isinstance(rec, (list, tuple)) and len(rec) >= 1:
+                    t_clean = str(rec[0]).strip()
+                    if t_clean:
+                        lines.append(t_clean)
+                        if len(rec) >= 2:
+                            try:
+                                score = float(rec[1])
+                                confs.append(score * 100.0 if score <= 1.0 else score)
+                            except (TypeError, ValueError):
+                                pass
+
+    text = normalize_and_clean_text(" ".join(lines))
+    avg_conf = round(sum(confs) / len(confs), 2) if confs else (0.0 if not text else 80.0)
+    low_conf = avg_conf < 65.0 or not text
+    return text, avg_conf, low_conf
+
+
+def _run_paddle_ocr(image: Image.Image) -> tuple[str, float | None, bool] | None:
+    """Run PaddleOCR on a PIL image. Returns None if unavailable/failed."""
+    engine = _get_paddle_ocr()
+    if engine is None:
+        return None
+    try:
+        import numpy as np  # type: ignore[import-not-found]
+
+        rgb = image.convert("RGB")
+        arr = np.asarray(rgb)
+        if hasattr(engine, "predict"):
+            raw = engine.predict(arr)
+        else:
+            raw = engine.ocr(arr, cls=bool(get_settings().PADDLEOCR_USE_ANGLE_CLS))
+        return _parse_paddle_output(raw)
+    except Exception as exc:
+        logger.warning(
+            "PaddleOCR invocation failed; falling back to Tesseract OCR",
+            extra={"extra_fields": {"error": str(exc)}},
+        )
+        return None
+
+
+def _run_ocr(image: Image.Image) -> tuple[str, float | None, bool, str]:
+    """Run configured OCR engine (PaddleOCR primary, Tesseract automatic fallback)."""
+    engine_name = (get_settings().OCR_ENGINE or "paddleocr").strip().lower()
+    if engine_name in {"paddleocr", "paddle", "auto"}:
+        paddle_res = _run_paddle_ocr(image)
+        if paddle_res is not None:
+            text, conf, low_flag = paddle_res
+            return text, conf, low_flag, "PADDLEOCR"
+    text, conf, low_flag = _run_tesseract_ocr(image)
+    return text, conf, low_flag, "TESSERACT_OCR"
+
+
 def _run_tesseract_ocr(image: Image.Image) -> tuple[str, float | None, bool]:
     """Run Tamil + English Tesseract OCR with preprocessing and confidence scoring."""
     gray = ImageOps.grayscale(image)
@@ -206,13 +347,13 @@ def extract_document_pages(ext: str, content: bytes) -> list[ExtractedPageData]:
                 if len(cleaned) < 40:
                     pix = page.get_pixmap(dpi=200)
                     img = Image.open(io.BytesIO(pix.tobytes("png")))
-                    ocr_text, ocr_conf, low_flag = _run_tesseract_ocr(img)
+                    ocr_text, ocr_conf, low_flag, ocr_method = _run_ocr(img)
                     final_text = ocr_text if len(ocr_text) >= len(cleaned) else cleaned
                     pages.append(
                         ExtractedPageData(
                             page_number=idx,
                             text=final_text,
-                            extraction_method="TESSERACT_OCR",
+                            extraction_method=ocr_method,
                             ocr_confidence=ocr_conf,
                             low_confidence_flag=low_flag,
                             has_tables=has_tables,
@@ -237,12 +378,12 @@ def extract_document_pages(ext: str, content: bytes) -> list[ExtractedPageData]:
 
     if ext in ("png", "jpg", "jpeg"):
         img = Image.open(io.BytesIO(content))
-        ocr_text, ocr_conf, low_flag = _run_tesseract_ocr(img)
+        ocr_text, ocr_conf, low_flag, ocr_method = _run_ocr(img)
         return [
             ExtractedPageData(
                 page_number=1,
                 text=ocr_text,
-                extraction_method="TESSERACT_OCR",
+                extraction_method=ocr_method,
                 ocr_confidence=ocr_conf,
                 low_confidence_flag=low_flag,
                 has_tables=False,

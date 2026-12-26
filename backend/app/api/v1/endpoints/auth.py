@@ -79,12 +79,13 @@ async def login(
         ip_address=ip_addr,
     )
 
-    set_auth_cookies(
-        response,
-        access_token=access_jwt,
-        refresh_token=raw_refresh,
-        remember_me=payload.remember_me,
-    )
+    if not mfa_required:
+        set_auth_cookies(
+            response,
+            access_token=access_jwt,
+            refresh_token=raw_refresh,
+            remember_me=payload.remember_me,
+        )
 
     return ApiResponse(
         data=AuthSessionPayload(
@@ -112,15 +113,15 @@ async def refresh(
 
     settings = get_settings()
     ip_addr = request.client.host if request.client else None
-    user_read, access_jwt, new_refresh, session_id = await AuthService(session).refresh_session(
-        raw_refresh, ip_address=ip_addr
-    )
+    user_read, access_jwt, new_refresh, session_id, remember_me = await AuthService(
+        session
+    ).refresh_session(raw_refresh, ip_address=ip_addr)
 
     set_auth_cookies(
         response,
         access_token=access_jwt,
         refresh_token=new_refresh,
-        remember_me=True,
+        remember_me=remember_me,
     )
     return ApiResponse(
         data=AuthSessionPayload(
@@ -172,14 +173,14 @@ async def verify_email(
 
 @router.post("/resend-verification", response_model=ApiResponse[dict[str, bool]])
 async def resend_verification(
+    request: Request,
     payload: ResendVerificationRequest | None = None,
-    request: Request = None,  # type: ignore[assignment]
     session: AsyncSession = Depends(get_db),
 ) -> ApiResponse[dict[str, bool]]:
     """Resend email verification link without leaking account existence."""
     email = payload.email if payload else None
     current: User | None = None
-    if email is None and request is not None:
+    if email is None:
         # Attempt optional cookie/header user resolution if already logged in on pending page
         try:
             from app.api.deps import bearer_scheme

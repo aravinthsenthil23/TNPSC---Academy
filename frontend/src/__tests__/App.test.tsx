@@ -1,90 +1,49 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import App from "@/App";
 
-describe("TNPSC AI Academy Phase 2 Frontend", () => {
+describe("TNPSC AI Academy workspace routes", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
+    window.localStorage.clear();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.endsWith("/examinations")) {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: [
-              {
-                id: "exam-1",
-                code: "GROUP_1",
-                name_en: "TNPSC Group I",
-                name_ta: "TNPSC குரூப் I",
-                description_en: "Combined Civil Services - I",
-                description_ta: null,
-                is_active: true,
-                display_order: 1,
-              },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
-      }
-      return new Response(
-        JSON.stringify({ success: false, error: { code: "UNAUTHORIZED", message: "Auth required" } }),
-        { status: 401, headers: { "Content-Type": "application/json" } }
-      );
+      const data = ["/tests", "/results/me", "/exams"].some((path) => url.endsWith(path))
+        ? []
+        : { eligible_questions: 0 };
+      return new Response(JSON.stringify({ success: true, data }), {
+        headers: { "Content-Type": "application/json" },
+      });
     });
   });
 
-  it("renders landing page and toggles cleanly between English and Tamil", async () => {
-    window.history.pushState({}, "", "/");
+  it.each(["/", "/login", "/register"])(
+    "opens the shared dashboard from %s without signing in",
+    async (path) => {
+      window.history.replaceState({}, "", path);
+      render(<App />);
+
+      expect(
+        await screen.findByRole(
+          "heading",
+          { name: "Your preparation, in one place." },
+          { timeout: 5000 }
+        )
+      ).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/dashboard");
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+      expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => String(url).includes("/auth/")))
+        .toBe(false);
+    }
+  );
+
+  it("keeps the mock tests route available without signing in", async () => {
+    window.history.replaceState({}, "", "/dashboard/mock-tests");
     render(<App />);
 
     expect(
-      screen.getByText(/Precision Preparation for TNPSC Group I, II, IIA & IV/i)
+      await screen.findByRole("heading", { name: "Practice with purpose." }, { timeout: 5000 })
     ).toBeInTheDocument();
-
-    const langButton = screen.getByRole("button", {
-      name: /Switch language to English|மொழியை தமிழுக்கு மாற்றவும்/i,
-    });
-    fireEvent.click(langButton);
-
-    expect(
-      screen.getByText(/TNPSC Group I, II, IIA & IV தேர்வுகளுக்கான துல்லியப் பயிற்சி/i)
-    ).toBeInTheDocument();
-
-    fireEvent.click(langButton);
-  });
-
-  it("renders student registration form with DB-loaded exam tracks, password strength, and validation", async () => {
-    window.history.pushState({}, "", "/register");
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByText("TNPSC Group I")).toBeInTheDocument();
-    });
-
-    const pwInput = screen.getByLabelText(/^Password \*/i);
-    fireEvent.change(pwInput, { target: { value: "StrongPass@123" } });
-    expect(screen.getByText("Strong")).toBeInTheDocument();
-
-    // Submitting blank form displays field-level validation errors
-    fireEvent.click(screen.getByRole("button", { name: /Create Account/i }));
-    expect(screen.getByText(/Full name must be at least 2 characters/i)).toBeInTheDocument();
-    expect(screen.getByText(/valid 10-digit Indian mobile number/i)).toBeInTheDocument();
-    expect(screen.getByText(/must accept the Terms and Conditions/i)).toBeInTheDocument();
-  });
-
-  it("renders enterprise login form with mobile/email, remember me, forgot password, and password visibility toggle", () => {
-    window.history.pushState({}, "", "/login");
-    render(<App />);
-
-    expect(screen.getByLabelText(/Email address or mobile number/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Remember me/i)).toBeInTheDocument();
-    expect(screen.getByText(/Forgot password\?/i)).toBeInTheDocument();
-
-    const pwField = screen.getByLabelText(/^Password$/i) as HTMLInputElement;
-    expect(pwField.type).toBe("password");
-    fireEvent.click(screen.getByRole("button", { name: /Show password/i }));
-    expect(pwField.type).toBe("text");
+    expect(window.location.pathname).toBe("/dashboard/mock-tests");
   });
 });

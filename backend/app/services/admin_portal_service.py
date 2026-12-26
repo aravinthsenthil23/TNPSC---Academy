@@ -1,7 +1,6 @@
 """Phase 10: Consolidated Enterprise Admin Executive Dashboard, Roles, Results, AI & Settings Service."""
 
 from datetime import datetime, timezone
-import uuid
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +14,7 @@ from app.models.learning import StudyMaterial
 from app.models.mock_exam import TestTemplate
 from app.models.pyq import PreviousYearPaper
 from app.models.question_bank import QuestionBank
-from app.models.rbac import ROLE_PERMISSION_MAP, Role, RoleName
+from app.models.rbac import ROLE_PERMISSION_MAP, Role
 from app.models.syllabus import ExamCategory, SyllabusVersion
 from app.models.user import AccountStatus, User
 from app.services.health_service import HealthService

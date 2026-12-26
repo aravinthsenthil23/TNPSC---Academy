@@ -4,21 +4,18 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 import hashlib
-import io
 import json
 import re
 import time
 import unicodedata
 import uuid
 
-from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.exceptions import (
-    ConflictError,
     ForbiddenError,
     NotFoundError,
     ServiceUnavailableError,
@@ -45,13 +42,11 @@ from app.models.copilot import (
     AIUsageLimit,
     CopilotMode,
 )
-from app.models.exam_attempt import AttemptStatus, ExamAttempt, ExamResult, StudentMistake
-from app.models.knowledge import AIUsageLog, KnowledgeSearchLog
+from app.models.exam_attempt import AttemptStatus, ExamAttempt, ExamResult
+from app.models.knowledge import AIUsageLog
 from app.models.learning import MaterialPublicationStatus, StudyMaterial, StudyMaterialVersion
-from app.models.pyq import PreviousYearPaper, PreviousYearQuestion
 from app.models.question_bank import QuestionBank, QuestionVersion
 from app.models.student_learning import Bookmark, PersonalNote
-from app.models.syllabus import ExamCategory, Subject
 from app.models.user import User
 from app.services.ai_service import AIService
 from app.services.document_extraction_service import detect_tamil_or_english, extract_document_pages
@@ -62,7 +57,7 @@ from app.services.storage_service import StorageService
 logger = get_logger(__name__)
 
 # In-memory cancellation registry for active streaming requests
-_ACTIVE_CANCELLATIONS: dict[str, asyncio.Event] = {}
+_ACTIVE_CANCELLATIONS: dict[str, tuple[uuid.UUID, asyncio.Event]] = {}
 
 _TANGLISH_CUES = (
     "enna",
@@ -1015,7 +1010,7 @@ class CopilotService:
         started = time.perf_counter()
         request_id = f"req_{uuid.uuid4().hex[:16]}"
         cancel_ev = asyncio.Event()
-        _ACTIVE_CANCELLATIONS[request_id] = cancel_ev
+        _ACTIVE_CANCELLATIONS[request_id] = (user.id, cancel_ev)
 
         def _sse(event_type: str, payload: dict) -> str:
             return f"event: {event_type}\ndata: {json.dumps({'type': event_type, **payload})}\n\n"
@@ -1205,9 +1200,12 @@ class CopilotService:
             _ACTIVE_CANCELLATIONS.pop(request_id, None)
 
     @staticmethod
-    def cancel_request(request_id: str) -> bool:
-        ev = _ACTIVE_CANCELLATIONS.get(request_id)
-        if ev is not None:
+    def cancel_request(request_id: str, *, user_id: uuid.UUID | None = None) -> bool:
+        entry = _ACTIVE_CANCELLATIONS.get(request_id)
+        if entry is not None:
+            owner_id, ev = entry
+            if user_id is not None and owner_id != user_id:
+                return False
             ev.set()
             return True
         return False

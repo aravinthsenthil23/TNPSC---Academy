@@ -2,9 +2,12 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import quote_plus
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_DEV_SECRET = "dev-only-change-before-deploy-0123456789abcdef"
 
 
 class Settings(BaseSettings):
@@ -31,7 +34,7 @@ class Settings(BaseSettings):
     # Security, JWT & Cookies
     JWT_SECRET_KEY: str = ""
     SECRET_KEY: str = Field(
-        default="dev-only-change-before-deploy-0123456789abcdef",
+        default=_DEFAULT_DEV_SECRET,
         min_length=16,
     )
     ALGORITHM: str = "HS256"
@@ -84,12 +87,13 @@ class Settings(BaseSettings):
 
     # Google Gemini API & Knowledge Base (Backend only — never serialized to frontend)
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-4-hydrogen"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_REASONING_MODEL: str = "gemini-2.5-pro"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     GEMINI_EMBEDDING_DIMENSIONS: int = 768
     GEMINI_SEARCH_ENABLED: bool = False
     GEMINI_REQUEST_TIMEOUT_SECONDS: int = 90
+    GEMINI_REQUEST_MIN_INTERVAL_SECONDS: float = Field(default=4.0, ge=0, le=30)
     GEMINI_MAX_RETRIES: int = 3
     GEMINI_MAX_CONCURRENT_REQUESTS: int = 5
     GEMINI_MAX_OUTPUT_TOKENS: int = 4096
@@ -107,11 +111,65 @@ class Settings(BaseSettings):
     KNOWLEDGE_RETRIEVAL_TOP_K: int = 8
     KNOWLEDGE_MAX_UPLOAD_MB: int = 50
 
+    # Local, open-source discovery and scraping providers (Docker Compose network).
+    SEARXNG_BASE_URL: str = "http://localhost:8080"
+    DEGOOG_BASE_URL: str = "http://localhost:4444"
+    CRAWL4AI_BASE_URL: str = "http://crawl4ai:11235"
+    CRAWL4AI_API_TOKEN: str = ""
+    WEB_RESEARCH_TIMEOUT_SECONDS: int = 12
+    PRACTICE_SCAN_MAX_PAGES: int = 40
+
+    # Offline, resumable TNPSC PYQ ingestion. Gemini is used only by an explicitly
+    # invoked CLI worker; public API requests never send uploaded user data to it.
+    VANE_BASE_URL: str = ""
+    VANE_CHAT_MODEL: str = "gemini-3.5-flash-lite"
+    VANE_EMBEDDING_MODEL: str = "gemini-embedding-001"
+    VANE_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
+    GEMINI_EVALUATION_MODEL: str = "gemini-3.5-flash-lite"
+    MOCK_TEST_STORAGE_DIR: str = ""
+    TNPSC_PDF_STAGING_DIR: str = "./data/tnpsc-staging"
+    TNPSC_MAX_PDF_MB: int = Field(default=50, ge=1, le=500)
+    TNPSC_CRAWL_CONCURRENCY: int = Field(default=2, ge=1, le=3)
+    TNPSC_CRAWL_DELAY_SECONDS: float = Field(default=1.0, ge=0, le=60)
+    TNPSC_CHUNK_PAGES: int = Field(default=5, ge=1, le=20)
+    # OCR engine configuration (PaddleOCR primary with automatic Tesseract fallback).
+    OCR_ENGINE: str = "paddleocr"
+    PADDLEOCR_LANG: str = "ta"
+    PADDLEOCR_USE_ANGLE_CLS: bool = True
+    PADDLEOCR_USE_GPU: bool = False
+
+    # Self-hosted TNPSC updates & PYQ link scraper (Apify replacement, LLM-free).
+    # Reuses SEARXNG_BASE_URL, DEGOOG_BASE_URL, DEGOOG_API_KEY, CRAWL4AI_BASE_URL,
+    # CRAWL4AI_API_TOKEN, and TNPSC_ADMIN_TOKEN.
+    TNPSC_SCRAPER_CONCURRENCY: int = Field(default=2, ge=1, le=3)
+    TNPSC_SCRAPER_DELAY_SEC: float = Field(default=1.0, ge=0.0, le=60.0)
+    TNPSC_SCRAPER_MAX_DEPTH: int = Field(default=1, ge=0, le=3)
+    TNPSC_SCRAPER_MAX_PAGES: int = Field(default=150, ge=1, le=2000)
+    TNPSC_SCRAPER_EXPORT_DIR: str = "./data/tnpsc-scraper"
+    TNPSC_SCRAPER_MAX_PDF_MB: int = Field(default=50, ge=1, le=500)
+    TNPSC_SCRAPER_TIMEOUT_SECONDS: float = Field(default=25.0, ge=2.0, le=120.0)
+    TNPSC_SCRAPER_SQLITE_PATH: str = "./data/tnpsc-scraper/scraper.db"
+
+    TNPSC_ADMIN_TOKEN: str = ""
+    DEGOOG_API_KEY: str = ""
+    GEMINI_RETRY_MODEL: str = ""
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def jwt_signing_key(self) -> str:
         """Return JWT signing key preferring JWT_SECRET_KEY over SECRET_KEY."""
         return self.JWT_SECRET_KEY.strip() or self.SECRET_KEY
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Reject insecure default signing secrets when running in production."""
+        if self.APP_ENV == "production":
+            key = self.JWT_SECRET_KEY.strip() or self.SECRET_KEY
+            if key == _DEFAULT_DEV_SECRET or len(key) < 32:
+                raise ValueError(
+                    "Production deployment requires a unique JWT_SECRET_KEY or SECRET_KEY of at least 32 characters."
+                )
+        return self
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -125,7 +183,7 @@ class Settings(BaseSettings):
                 return "postgresql+asyncpg://" + url[len("postgresql://") :]
             return url
         return (
-            f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"postgresql+asyncpg://{quote_plus(self.POSTGRES_USER)}:{quote_plus(self.POSTGRES_PASSWORD)}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 
@@ -144,7 +202,7 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + url[len("postgresql://") :]
             return url
         return (
-            f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"postgresql+psycopg://{quote_plus(self.POSTGRES_USER)}:{quote_plus(self.POSTGRES_PASSWORD)}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 

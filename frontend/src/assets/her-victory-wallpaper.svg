@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b79b7" />
+      <stop offset="0.55" stop-color="#168ec8" />
+      <stop offset="1" stop-color="#064d91" />
+    </linearGradient>
+    <linearGradient id="blue-fold" x1="0" y1="0" x2="1" y2="0.8">
+      <stop stop-color="#39b1e5" />
+      <stop offset="0.5" stop-color="#1886c2" />
+      <stop offset="1" stop-color="#075897" />
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="0.85" y2="1">
+      <stop stop-color="#f7fbff" />
+      <stop offset="0.58" stop-color="#c5e7fa" />
+      <stop offset="1" stop-color="#f4d1bc" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0.7">
+      <stop stop-color="#ffd678" />
+      <stop offset="0.5" stop-color="#ff9b4d" />
+      <stop offset="1" stop-color="#ff633f" />
+    </linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="0.9" y2="1">
+      <stop stop-color="#fb3263" />
+      <stop offset="0.46" stop-color="#fc4c4d" />
+      <stop offset="1" stop-color="#ff7950" />
+    </linearGradient>
+    <linearGradient id="plum" x1="0" y1="0" x2="1" y2="0.5">
+      <stop stop-color="#b90071" />
+      <stop offset="0.55" stop-color="#e62074" />
+      <stop offset="1" stop-color="#fb4d58" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="1000" fill="url(#sky)" />
+  <path d="M0 0h1600v310c-144-23-236-38-346-76-127-44-176-87-297-82-150 6-219 39-374-11C408 106 275 48 0 72Z" fill="url(#blue-fold)" />
+  <path d="M225 34c181 35 269 111 430 123 132 10 204-23 303 20 110 48 157 92 294 102 119 9 232 19 348 79v137c-165-43-237-86-355-109-117-22-191-5-282-50-109-54-164-111-293-128-173-23-279 50-445 2C99 166 64 122 0 107V0Z" fill="url(#ice)" />
+  <path d="M476 154c147 31 236 30 332 75 112 53 163 119 299 143 125 22 240 58 493 180v176c-190-53-274-54-395-116-130-67-182-141-322-166-115-21-227-36-329-86-93-46-146-94-277-121Z" fill="url(#gold)" />
+  <path d="M0 0c180 20 298 88 447 185 127 83 164 154 312 194 140 38 205 30 322 100 111 67 175 155 312 176 80 13 130 8 207 39v306H0Z" fill="url(#coral)" />
+  <path d="M0 590c171-45 298-47 438 0 142 48 227 131 369 141 149 10 232-58 363-20 156 46 239 174 430 178v111H0Z" fill="url(#plum)" opacity="0.94" />
+  <path d="M0 760c169-85 320-76 474-7 142 64 215 139 362 131 126-7 206-96 343-64 119 28 239 130 421 115v65H0Z" fill="#e61b71" opacity="0.48" />
+</svg>

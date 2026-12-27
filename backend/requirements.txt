@@ -15,7 +15,8 @@ celery>=5.4.0
 aiosmtplib>=3.0.0
 minio>=7.2.10
 google-genai>=3.5.0
-PyMuPDF>=1.24.0
+# Keep PDF text extraction consistent across environments.
+PyMuPDF==1.28.2
 pytesseract>=0.3.13
 Pillow>=10.4.0
 python-docx>=1.1.2

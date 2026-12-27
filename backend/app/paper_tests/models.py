@@ -64,6 +64,8 @@ class MockTest(Base):
     status: Mapped[str] = mapped_column(String(24), default="IN_PROGRESS", index=True)
     started_at: Mapped[datetime] = mapped_column(default=now)
     submitted_at: Mapped[datetime | None]
+    verification_retry_at: Mapped[datetime | None]
+    verification_retry_count: Mapped[int] = mapped_column(default=0)
     evaluated_count: Mapped[int] = mapped_column(default=0)
     score_correct: Mapped[int] = mapped_column(default=0)
     score_incorrect: Mapped[int] = mapped_column(default=0)

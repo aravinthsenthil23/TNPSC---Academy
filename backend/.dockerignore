@@ -9,6 +9,4 @@ venv
 .env.*
 *.db
 tests
-data/mock-test-papers
-data/vane
-data/tnpsc-staging
+data

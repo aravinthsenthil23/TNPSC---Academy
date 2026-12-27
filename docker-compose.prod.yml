@@ -9,7 +9,7 @@ services:
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -22,12 +22,13 @@ services:
       dockerfile: Dockerfile
     restart: always
     env_file:
-      - .env
+      - ${PROD_ENV_FILE:-.env}
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
       COOKIE_SECURE: "true"
       POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
       MOCK_TEST_STORAGE_DIR: /app/data/mock-test-papers
     volumes:
       - mock_test_papers:/app/data/mock-test-papers
@@ -37,10 +38,11 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 60s
     networks:
       - internal_net
 
@@ -57,13 +59,15 @@ services:
     restart: always
     ports:
       - "127.0.0.1:80:80"
-      - "127.0.0.1:443:443"
+      - "${HTTPS_BIND_ADDRESS:-127.0.0.1}:443:443"
     volumes:
       - ./infrastructure/nginx/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./infrastructure/nginx/certs:/etc/nginx/certs:ro
+      - ${TLS_CERT_DIR:-./infrastructure/nginx/certs}:/etc/nginx/certs:ro
     depends_on:
-      - backend
-      - frontend
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
     networks:
       - internal_net
 

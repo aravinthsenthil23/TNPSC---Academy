@@ -2,18 +2,107 @@
 
 import asyncio
 from datetime import timedelta
+from math import ceil
+from typing import Literal
 
 from sqlalchemy import select, text
 
+from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.session import get_engine, get_session_factory
 from app.paper_tests.api import queue_evaluation, question_rows, storage_root
-from app.paper_tests.extraction import extract_batch, question_layout_reference
+from app.paper_tests.extraction import extract_batch, merge_bilingual_questions, question_layout_reference, reconcile_page
 from app.paper_tests.models import Document, MockTest, Question, ResearchCache, TestResponse, now
-from app.paper_tests.research import VERIFIED_STATUSES, cache_key, research
+from app.paper_tests.research import (
+    VERIFICATION_UNAVAILABLE_MESSAGE, VERIFIED_STATUSES, cache_key, local_research, question_query, research, research_batch, unverified_answer,
+    verification_cooldown_remaining, verification_synthesis_cooldown_remaining, verification_unavailable, verified_for_options,
+)
+from app.paper_tests.schemas import Extracted
+from app.paper_tests.text_quality import TAMIL, missing_option_labels, question_quality
 
 logger = get_logger(__name__)
 WORKER_LOCK = 62153918032
+EVALUATION_WORKER_LOCK = 62153918033
+WorkerLane = Literal["extraction", "evaluation"]
+VERIFICATION_RETRY_DELAYS = (15, 45, 120, 300, 900, 1800)
+RECONCILIATION_PAGE_LIMIT = 12
+
+
+def missing_numbers(by_number: dict[int, Question]) -> list[int]:
+    return sorted(set(range(1, max(by_number, default=0) + 1)) - by_number.keys())
+
+
+def question_rank(text: str, options: list[dict], confidence: float):
+    return not missing_option_labels(option["label"] for option in options), question_quality(text, len(options), confidence)
+
+
+def store_questions(db, document: Document, by_number: dict[int, Question], items: list[Extracted]) -> None:
+    for item in items:
+        previous = by_number.get(item.question_number)
+        if previous is None and len(by_number) >= 300:
+            raise ValueError("This paper exceeds the 300-question limit.")
+        paired = None
+        if (previous is not None and previous.page_number is not None and item.page_number is not None
+                and bool(TAMIL.search(previous.question_text)) != bool(TAMIL.search(item.question_text))
+                and len(previous.question_text) <= 24000):
+            paired = merge_bilingual_questions(Extracted(
+                question_number=previous.question_number,
+                question_text=previous.question_text,
+                page_number=previous.page_number,
+                section_title=previous.section_title,
+                options=previous.options_json,
+                extraction_confidence=previous.extraction_confidence or 0,
+            ), item)
+            if paired is not None:
+                item = paired
+        options = [option.model_dump() for option in item.options]
+        values = dict(
+            section_title=item.section_title, question_text=item.question_text, options_json=options,
+            page_number=item.page_number or (previous.page_number if previous else None),
+            extraction_confidence=item.extraction_confidence,
+            needs_review=item.extraction_confidence < 70 or bool(missing_option_labels(option["label"] for option in options)),
+        )
+        if previous is None:
+            previous = Question(document_id=document.id, question_number=item.question_number, **values)
+            by_number[item.question_number] = previous
+            db.add(previous)
+        elif paired is not None or question_rank(item.question_text, options, item.extraction_confidence) > question_rank(
+            previous.question_text, previous.options_json, previous.extraction_confidence or 0
+        ):
+            for key, value in values.items():
+                setattr(previous, key, value)
+
+
+def reconciliation_plan(by_number: dict[int, Question], total_pages: int) -> dict[int, set[int]]:
+    located = sorted((number, item.page_number) for number, item in by_number.items() if item.page_number)
+    plan = {}
+    # Reserve work for the final pages, even when the extracted sequence has no internal gap.
+    for page in range(max(1, total_pages - 1), total_pages + 1):
+        plan[page] = set()
+    if located:
+        plan.setdefault(located[-1][1], set())
+    missing = missing_numbers(by_number)
+    defective = [number for number, item in by_number.items() if item.needs_review]
+    for number in sorted(set(missing) | set(defective), key=lambda value: (value not in missing, value)):
+        before = next(((n, page) for n, page in reversed(located) if n < number), None)
+        after = next(((n, page) for n, page in located if n > number), None)
+        known = by_number.get(number)
+        if known and known.page_number:
+            pages = [known.page_number]
+        elif before and after:
+            first, last = sorted((before[1], after[1]))
+            estimate = round(before[1] + (after[1] - before[1]) * (number - before[0]) / (after[0] - before[0]))
+            pages = [page for page in (estimate, estimate - 1, estimate + 1) if first <= page <= last]
+        elif after:
+            pages = [after[1], after[1] - 1]
+        elif before:
+            pages = [before[1], before[1] + 1]
+        else:
+            pages = [1]
+        for page in pages:
+            if 1 <= page <= total_pages and (page in plan or len(plan) < RECONCILIATION_PAGE_LIMIT):
+                plan.setdefault(page, set()).add(number)
+    return plan
 
 
 async def extract_document(factory, document_id) -> None:
@@ -28,35 +117,10 @@ async def extract_document(factory, document_id) -> None:
             batch, mode = await extract_batch(
                 storage_root() / document.storage_path, document.mime_type, max(1, start - 1), end
             )
-            for item in batch:
-                if item.page_number is not None and not max(1, start - 1) <= item.page_number <= end:
-                    item.page_number = None
-                if item.question_number not in by_number and len(by_number) >= 300:
-                    raise ValueError("This paper exceeds the 300-question limit.")
-                values = dict(
-                    section_title=item.section_title, question_text=item.question_text,
-                    options_json=[option.model_dump() for option in item.options],
-                    page_number=item.page_number, extraction_confidence=item.extraction_confidence,
-                    needs_review=item.extraction_confidence < 70 or len(item.options) < 4,
-                )
-                previous = by_number.get(item.question_number)
-                if previous is None:
-                    previous = Question(
-                        document_id=document.id, question_number=item.question_number, **values
-                    )
-                    by_number[item.question_number] = previous
-                    db.add(previous)
-                elif len(item.options) > len(previous.options_json) or (
-                    len(item.options) == len(previous.options_json)
-                    and item.extraction_confidence >= (previous.extraction_confidence or 0)
-                    and len(item.question_text) > len(previous.question_text)
-                ):
-                    for key, value in values.items():
-                        setattr(previous, key, value)
+            store_questions(db, document, by_number, batch)
             document.processed_pages = end
             document.extracted_count = len(by_number)
-            last_number = max(by_number, default=0)
-            document.missing_numbers_json = sorted(set(range(1, last_number + 1)) - by_number.keys())
+            document.missing_numbers_json = missing_numbers(by_number)
             document.warnings_json = [
                 *document.warnings_json,
                 f"Pages {start}–{end} · {mode} · " + (
@@ -66,9 +130,34 @@ async def extract_document(factory, document_id) -> None:
                 ) + ("" if batch else " · No numbered questions detected"),
             ]
             await db.commit()
+        original_last = max(by_number, default=0)
+        tail = set(range(max(1, document.total_pages - 1), document.total_pages + 1))
+        if by_number and by_number[original_last].page_number:
+            tail.add(by_number[original_last].page_number)
+        initial_count = len(by_number)
+        plan = reconciliation_plan(by_number, document.total_pages)
+        failed_pages = []
+        for page, wanted in plan.items():
+            try:
+                recovered = await reconcile_page(
+                    storage_root() / document.storage_path, document.mime_type, page, wanted,
+                    original_last if page in tail else None,
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.warning("Could not reconcile page %s (%s)", page, type(exc).__name__)
+                failed_pages.append(page)
+                continue
+            store_questions(db, document, by_number, recovered)
+            document.extracted_count = len(by_number)
+            document.missing_numbers_json = missing_numbers(by_number)
+            await db.commit()
+        document.warnings_json = [*document.warnings_json,
+            f"Completeness check · {len(plan)} page(s) checked · {len(by_number) - initial_count} additional question(s) recovered"]
+        if failed_pages:
+            document.warnings_json = [*document.warnings_json, f"Completeness check could not read pages {', '.join(map(str, failed_pages))}"]
         document.extraction_status = "COMPLETED" if by_number else "FAILED"
         if not by_number:
-            document.error_message = "No numbered questions were readable. Try a clearer scan or configure Gemini Vision."
+            document.error_message = "No readable multiple-choice questions were found. Upload the question pages with their answer choices."
         await db.commit()
 
 
@@ -85,99 +174,172 @@ def summarize(test: MockTest, responses: list[TestResponse]) -> None:
 
 
 async def evaluate_test(factory, test_id) -> None:
-    # Keep provider calls from a 25-question paper below the Gemini burst limit.
-    semaphore = asyncio.Semaphore(2)
-    research_jobs = {}
-
-    async def lookup(key, question, options, page_number, question_number):
-        async with semaphore:
-            async with factory() as db:
-                cached = await db.get(ResearchCache, key)
-                if cached is not None and cached.created_at >= now() - timedelta(days=14):
-                    return dict(cached.result)
-            try:
-                source_context = ""
-                if page_number is not None and any(
-                    term in question.casefold() for term in ("simplify", "solve", "value of")
-                ):
-                    source_context = await asyncio.to_thread(
-                        question_layout_reference, source_path, page_number, question_number
-                    )
-                result = await research(question, options, source_context=source_context)
-            except Exception:
-                logger.warning("Question research failed", exc_info=False)
-                result = {
-                    "correct_option": None, "verification_status": "UNVERIFIED", "confidence": None,
-                    "explanation": "Research could not complete. Retry verification.",
-                    "sources": [], "search_query": " ".join(question.split())[:300],
-                }
-            if result["verification_status"] in VERIFIED_STATUSES:
-                async with factory() as db:
-                    await db.merge(ResearchCache(key=key, result=result, created_at=now()))
-                    await db.commit()
-            return result
-
-    async def evaluate(question, response):
-        key = cache_key(question.question_text, question.options_json)
-        if key not in research_jobs:
-            research_jobs[key] = asyncio.create_task(lookup(
-                key, question.question_text, question.options_json,
-                question.page_number, question.question_number,
-            ))
-        return response, await research_jobs[key]
-
+    settings = get_settings()
+    parallelism = asyncio.Semaphore(settings.MOCK_TEST_VERIFICATION_CONCURRENCY)
+    batch_size = settings.MOCK_TEST_VERIFICATION_BATCH_SIZE
     async with factory() as db:
         test = await db.get(MockTest, test_id)
+        if test.verification_retry_at is not None:
+            test.verification_retry_at = None
+            await db.commit()
         document = await db.get(Document, test.document_id)
         source_path = storage_root() / document.storage_path
         rows = await question_rows(db, test_id)
         responses = [response for _, response in rows]
-        tasks = [asyncio.create_task(evaluate(question, response)) for question, response in rows
-                 if response.verification_status == "PENDING"]
-        try:
-            for task in asyncio.as_completed(tasks):
-                response, result = await task
-                if result["verification_status"] == "UNVERIFIED" and response.correct_option is not None:
-                    # Preserve an earlier answer if a retry hits a provider outage.
-                    result = dict(
-                        result,
-                        correct_option=response.correct_option,
-                        verification_status="PROVISIONAL_AI",
-                        confidence=response.confidence,
-                        explanation=response.explanation or result["explanation"],
-                        sources=response.sources_json or [],
+        groups = {}
+        items = {}
+        for question, response in rows:
+            if response.verification_status != "PENDING":
+                continue
+            context = ""
+            if question.page_number is not None and any(
+                term in question.question_text.casefold() for term in ("simplify", "solve", "value of")
+            ):
+                context = await asyncio.to_thread(
+                    question_layout_reference, source_path, question.page_number, question.question_number
+                )
+            key = cache_key(question.question_text, question.options_json, context)
+            groups.setdefault(key, []).append(response)
+            items[key] = question.question_text, question.options_json, context
+
+        async def save(results: dict[str, dict], *, cache: bool = True):
+            if not results:
+                return
+            for key, original in results.items():
+                if key not in items:
+                    continue
+                stem, options, _ = items[key]
+                if original["verification_status"] in VERIFIED_STATUSES and not verified_for_options(original, options):
+                    original = unverified_answer(question_query(stem, options))
+                if cache and verified_for_options(original, options):
+                    await db.merge(ResearchCache(key=key, result=original, created_at=now()))
+                for response in groups[key]:
+                    result = original
+                    if result["verification_status"] == "UNVERIFIED" and response.correct_option is not None:
+                        result = dict(
+                            result, correct_option=response.correct_option, verification_status="PROVISIONAL_AI",
+                            confidence=response.confidence,
+                            explanation=result["explanation"] if result.get("verification_unavailable")
+                            else response.explanation or result["explanation"],
+                            sources=response.sources_json or [],
+                        )
+                    response.correct_option = result["correct_option"]
+                    response.verification_status = "PENDING" if result.get("verification_unavailable") else result["verification_status"]
+                    response.confidence = result["confidence"]
+                    response.explanation = result["explanation"]
+                    response.sources_json = result["sources"]
+                    response.search_query = result["search_query"]
+                    response.is_correct = (
+                        response.selected_option == response.correct_option
+                        if response.selected_option is not None and response.verification_status in VERIFIED_STATUSES
+                        else None
                     )
-                response.correct_option = result["correct_option"]
-                response.verification_status = result["verification_status"]
-                response.confidence = result["confidence"]
-                response.explanation = result["explanation"]
-                response.sources_json = result["sources"]
-                response.search_query = result["search_query"]
-                if response.selected_option is not None and response.verification_status in VERIFIED_STATUSES:
-                    response.is_correct = response.selected_option == response.correct_option
-                summarize(test, responses)
-                await db.commit()
+            summarize(test, responses)
+            await db.commit()
+
+        cached = {}
+        if items:
+            existing = await db.scalars(select(ResearchCache).where(
+                ResearchCache.key.in_(items), ResearchCache.created_at >= now() - timedelta(days=14)
+            ))
+            cached = {row.key: dict(row.result) for row in existing if verified_for_options(row.result, items[row.key][1])}
+            await save(cached, cache=False)
+
+        local = {}
+        for key, (stem, options, context) in items.items():
+            if key not in cached and (result := local_research(stem, options, context)) is not None:
+                local[key] = result
+        await save(local)
+        pending = {key: item for key, item in items.items() if key not in cached and key not in local}
+        large_test = len(pending) >= 4
+
+        async def fallback(key):
+            stem, options, context = pending[key]
+            async with parallelism:
+                try:
+                    result = await research(stem, options, source_context=context, fast=True)
+                except Exception as exc:
+                    logger.info("Question verification unavailable (%s)", type(exc).__name__)
+                    result = verification_unavailable(question_query(stem, options))
+                return {key: result}
+
+        batch_slots = asyncio.Semaphore(2)
+
+        async def verify_group(keys):
+            async with batch_slots:
+                try:
+                    verified = await research_batch({key: pending[key] for key in keys})
+                except Exception as exc:
+                    logger.warning("Verification batch failed (%s)", type(exc).__name__)
+                    verified = {}
+            return keys, verified
+
+        tasks = set()
+        batches = set()
+        try:
+            keys = list(pending)
+            if large_test:
+                batches = {asyncio.create_task(verify_group(keys[start:start + batch_size]))
+                           for start in range(0, len(keys), batch_size)}
+                tasks.update(batches)
+            else:
+                tasks.update(asyncio.create_task(fallback(key)) for key in keys)
+            while tasks:
+                completed, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in completed:
+                    if task in batches:
+                        batches.remove(task)
+                        batch_keys, verified = task.result()
+                        await save(verified)
+                        tasks.update(asyncio.create_task(fallback(key)) for key in batch_keys if key not in verified)
+                    else:
+                        await save(task.result())
+                    tasks.remove(task)
+                if verification_synthesis_cooldown_remaining() >= 5:
+                    break
         finally:
-            for task in (*tasks, *research_jobs.values()):
+            for task in tasks:
                 if not task.done():
                     task.cancel()
-            await asyncio.gather(*tasks, *research_jobs.values(), return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
+        deferred = [response for response in responses if response.verification_status == "PENDING"]
+        if deferred and test.verification_retry_count < len(VERIFICATION_RETRY_DELAYS):
+            delay = max(VERIFICATION_RETRY_DELAYS[test.verification_retry_count],
+                        ceil(verification_cooldown_remaining()))
+            test.verification_retry_count += 1
+            test.verification_retry_at = now() + timedelta(seconds=delay)
+            test.status = "EVALUATING"
+            logger.info("Verification retry scheduled in %s seconds for %s unresolved answers", delay, len(deferred))
+        elif deferred:
+            for response in deferred:
+                response.verification_status = "PROVISIONAL_AI" if response.correct_option else "UNVERIFIED"
+                response.explanation = VERIFICATION_UNAVAILABLE_MESSAGE
+            test.status = "EVALUATION_FAILED"
+        else:
+            test.status = "EVALUATED"
         summarize(test, responses)
-        test.status = "EVALUATED"
         await db.commit()
 
 
-async def run_one(factory) -> bool:
+async def run_one(factory, lane: WorkerLane | None = None) -> bool:
+    queued = None
+    document = None
     async with factory() as db:
-        expired = await db.scalars(
-            select(MockTest).where(MockTest.status == "IN_PROGRESS", MockTest.deadline_at <= now()).with_for_update()
-        )
-        for test in expired:
-            queue_evaluation(test)
-        queued = await db.scalar(select(MockTest.id).where(MockTest.status.in_(["SUBMITTED", "EVALUATING"]))
-                                 .order_by(MockTest.submitted_at).limit(1))
-        document = await db.scalar(select(Document.id).where(Document.extraction_status.in_(["PENDING", "EXTRACTING"]))
-                                   .order_by(Document.created_at).limit(1))
+        if lane != "evaluation":
+            document = await db.scalar(select(Document.id).where(Document.extraction_status.in_(["PENDING", "EXTRACTING"]))
+                                       .order_by(Document.created_at).limit(1))
+        if lane != "extraction" and document is None:
+            expired = await db.scalars(
+                select(MockTest).where(MockTest.status == "IN_PROGRESS", MockTest.deadline_at <= now()).with_for_update()
+            )
+            for test in expired:
+                queue_evaluation(test)
+            await db.flush()
+            queued = await db.scalar(select(MockTest.id).where(
+                MockTest.status.in_(["SUBMITTED", "EVALUATING"]),
+                (MockTest.verification_retry_at.is_(None) | (MockTest.verification_retry_at <= now())),
+            )
+                                     .order_by(MockTest.submitted_at).limit(1))
         await db.commit()
     if not queued and not document:
         return False
@@ -200,7 +362,7 @@ async def run_one(factory) -> bool:
     return True
 
 
-async def worker_loop() -> None:
+async def worker_lane(lane: WorkerLane, lock_key: int) -> None:
     engine = get_engine()
     factory = get_session_factory()
     while True:
@@ -208,19 +370,26 @@ async def worker_loop() -> None:
             async with engine.connect() as connection:
                 is_postgres = connection.dialect.name == "postgresql"
                 acquired = not is_postgres or await connection.scalar(
-                    text("SELECT pg_try_advisory_lock(:key)"), {"key": WORKER_LOCK}
+                    text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key}
                 )
                 await connection.commit()
                 if acquired:
                     try:
-                        if await run_one(factory):
+                        if await run_one(factory, lane):
                             continue
                     finally:
                         if is_postgres:
-                            await connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": WORKER_LOCK})
+                            await connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
                             await connection.commit()
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Workspace worker could not poll jobs")
         await asyncio.sleep(1)
+
+
+async def worker_loop() -> None:
+    await asyncio.gather(
+        worker_lane("extraction", WORKER_LOCK),
+        worker_lane("evaluation", EVALUATION_WORKER_LOCK),
+    )

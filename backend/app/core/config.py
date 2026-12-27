@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     # Google Gemini API & Knowledge Base (Backend only — never serialized to frontend)
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_EXTRACTION_MAX_OUTPUT_TOKENS: int = Field(default=16384, ge=1024, le=65536)
     GEMINI_REASONING_MODEL: str = "gemini-2.5-pro"
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     GEMINI_EMBEDDING_DIMENSIONS: int = 768
@@ -127,6 +128,8 @@ class Settings(BaseSettings):
     VANE_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
     GEMINI_EVALUATION_MODEL: str = "gemini-3.5-flash-lite"
     MOCK_TEST_STORAGE_DIR: str = ""
+    MOCK_TEST_VERIFICATION_BATCH_SIZE: int = Field(default=8, ge=2, le=12)
+    MOCK_TEST_VERIFICATION_CONCURRENCY: int = Field(default=4, ge=1, le=8)
     TNPSC_PDF_STAGING_DIR: str = "./data/tnpsc-staging"
     TNPSC_MAX_PDF_MB: int = Field(default=50, ge=1, le=500)
     TNPSC_CRAWL_CONCURRENCY: int = Field(default=2, ge=1, le=3)

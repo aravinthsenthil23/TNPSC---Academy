@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import math
 from datetime import timedelta
 from pathlib import Path
@@ -17,11 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.db.session import get_db
+from app.paper_tests.extraction import recover_tamil_question
+from app.paper_tests.figures import figure_reference, render_question_figure
 from app.paper_tests.models import Document, MockTest, Question, TestResponse, now
 from app.paper_tests.research import VERIFIED_STATUSES
-from app.paper_tests.schemas import QuestionEdit, SaveResponse, StartTest
+from app.paper_tests.schemas import QuestionEdit, RenameHistoryItem, SaveResponse, StartTest, strip_question_prefix
+from app.paper_tests.text_quality import DAMAGED_CONFIDENCE, TAMIL, clean_extracted_options, clean_extracted_text, missing_option_labels
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 DB = Annotated[AsyncSession, Depends(get_db)]
 MAX_BYTES = 50 * 1024 * 1024
 MAX_PAGES = 150
@@ -48,11 +53,21 @@ def inspect_upload(path: Path, mime: str) -> int:
 
 
 def question_view(question: Question) -> dict:
+    cleaned, damaged_text = clean_extracted_text(question.question_text)
+    options, damaged_options = clean_extracted_options(question.options_json)
+    missing_labels = missing_option_labels(option["label"] for option in options)
+    damaged = damaged_text or damaged_options
+    confidence = question.extraction_confidence
+    if damaged:
+        confidence = min(DAMAGED_CONFIDENCE, confidence if confidence is not None else DAMAGED_CONFIDENCE)
     return {
         "id": question.id, "question_number": question.question_number,
-        "question_text": question.question_text, "section_title": question.section_title,
-        "options": question.options_json, "page_number": question.page_number,
-        "extraction_confidence": question.extraction_confidence, "needs_review": question.needs_review,
+        "question_text": strip_question_prefix(cleaned, question.question_number) or "Question text is unreadable. See the original page.",
+        "section_title": question.section_title,
+        "options": options, "page_number": question.page_number,
+        "extraction_confidence": confidence, "needs_review": question.needs_review or damaged or bool(missing_labels),
+        "missing_option_labels": missing_labels,
+        "references_figure": figure_reference(cleaned) or figure_reference(question.section_title),
     }
 
 
@@ -74,6 +89,26 @@ async def original_page(document_id: UUID, page_number: int, db: DB):
     return Response(await asyncio.to_thread(render), media_type="image/png")
 
 
+@router.get("/documents/{document_id}/questions/{question_id}/figure")
+async def original_question_figure(document_id: UUID, question_id: UUID, db: DB):
+    document = await get_row(db, Document, document_id)
+    question = await get_row(db, Question, question_id)
+    page_number = question.page_number
+    if question.document_id != document_id or not page_number or not 1 <= page_number <= document.page_count:
+        raise HTTPException(404, "No original page is recorded for this question.")
+    path = storage_root() / document.storage_path
+    if not path.is_file():
+        raise HTTPException(404, "The original paper is unavailable.")
+    referenced = figure_reference(question.question_text) or figure_reference(question.section_title)
+    try:
+        image = await asyncio.to_thread(render_question_figure, path, page_number, question.question_number, referenced)
+    except (OSError, RuntimeError, ValueError):
+        image = None
+    if image is None:
+        raise HTTPException(404, "No figure could be isolated on this page.")
+    return Response(image, media_type="image/png", headers={"Cache-Control": "private, max-age=600"})
+
+
 def document_view(document: Document) -> dict:
     return {
         "document_id": document.id, "filename": document.filename, "page_count": document.page_count,
@@ -93,6 +128,8 @@ def test_view(test: MockTest) -> dict:
         "status": test.status, "total_questions": test.total_questions, "duration_seconds": test.duration_seconds,
         "remaining_seconds": remaining, "paused": test.paused_seconds is not None,
         "started_at": test.started_at, "submitted_at": test.submitted_at, "evaluated_count": test.evaluated_count,
+        "verification_retry_at": test.verification_retry_at.isoformat() + "Z" if test.verification_retry_at else None,
+        "verification_retry_count": test.verification_retry_count,
     }
 
 
@@ -115,6 +152,8 @@ async def question_rows(db: AsyncSession, test_id: UUID):
 def queue_evaluation(test: MockTest) -> None:
     test.status = "EVALUATING"
     test.submitted_at = test.submitted_at or now()
+    test.verification_retry_at = None
+    test.verification_retry_count = 0
     test.deadline_at = None
     test.paused_seconds = None
 
@@ -176,6 +215,27 @@ async def get_document(document_id: UUID, db: DB):
     return {**document_view(document), "questions": [question_view(question) for question in questions]}
 
 
+@router.post("/documents/{document_id}/retry-extraction", status_code=202)
+async def retry_extraction(document_id: UUID, db: DB, repair_alignment: bool = False):
+    document = await get_row(db, Document, document_id, lock=True)
+    if document.extraction_status in {"PENDING", "EXTRACTING"}:
+        return {"document_id": document.id, "status": document.extraction_status}
+    repairing = repair_alignment and document.extraction_status == "COMPLETED"
+    if repairing and await db.scalar(select(MockTest.id).where(MockTest.document_id == document_id).limit(1)):
+        raise HTTPException(409, "This paper already has a mock test. Upload a new copy to repair its question list.")
+    if document.extraction_status != "FAILED" and not repairing:
+        raise HTTPException(409, "Only failed extractions can be retried.")
+    if not (storage_root() / document.storage_path).is_file():
+        raise HTTPException(404, "The original paper is unavailable. Upload the PDF again.")
+    if not repairing and document.processed_pages >= document.total_pages:
+        document.processed_pages = 0
+        document.warnings_json = []
+    document.error_message = None
+    document.extraction_status = "PENDING"
+    await db.commit()
+    return {"document_id": document.id, "status": document.extraction_status}
+
+
 @router.patch("/documents/{document_id}/questions/{question_id}")
 async def edit_question(document_id: UUID, question_id: UUID, body: QuestionEdit, db: DB):
     document = await get_row(db, Document, document_id, lock=True)
@@ -186,11 +246,80 @@ async def edit_question(document_id: UUID, question_id: UUID, body: QuestionEdit
         select(MockTest.id).where(MockTest.document_id == document_id).limit(1)
     ):
         raise HTTPException(409, "Questions can be edited before this paper's first mock test.")
-    question.question_text = body.question_text
-    question.options_json = [option.model_dump() for option in body.options]
-    question.needs_review = len(body.options) < 4
+    text, damaged_text = clean_extracted_text(body.question_text)
+    options, damaged_options = clean_extracted_options([option.model_dump() for option in body.options])
+    if not text.strip():
+        raise HTTPException(422, "Enter readable question text.")
+    question.question_text = text
+    question.options_json = options
+    question.needs_review = damaged_text or damaged_options or bool(missing_option_labels(option["label"] for option in options))
     await db.commit()
     return question_view(question)
+
+
+@router.post("/documents/{document_id}/questions/{question_id}/recover-tamil")
+async def recover_question_tamil(document_id: UUID, question_id: UUID, db: DB):
+    document = await get_row(db, Document, document_id)
+    question = await get_row(db, Question, question_id)
+    if question.document_id != document_id:
+        raise HTTPException(404, "Question is not in this paper.")
+    if document.extraction_status != "COMPLETED":
+        raise HTTPException(409, "Wait for extraction to finish before recovering Tamil text.")
+    if TAMIL.search(question_view(question)["question_text"]):
+        return question_view(question)
+    page_number, question_number = question.page_number, question.question_number
+    if not page_number or not 1 <= page_number <= document.page_count:
+        raise HTTPException(422, "The page for this question is unknown.")
+    path, mime = storage_root() / document.storage_path, document.mime_type
+    await db.rollback()
+    if not path.is_file():
+        raise HTTPException(404, "The original paper is unavailable.")
+    try:
+        tamil = await recover_tamil_question(path, mime, page_number, question_number)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(422, "Could not read the original page. Open it to check the printed question.")
+    if not tamil:
+        raise HTTPException(422, "No readable Tamil version of this question was found. Check the original page.")
+
+    await get_row(db, Document, document_id, lock=True)
+    question = await get_row(db, Question, question_id, lock=True)
+    if (question.page_number, question.question_number) != (page_number, question_number):
+        raise HTTPException(409, "The question changed during recovery. Please try again.")
+    cleaned, _ = clean_extracted_text(question.question_text)
+    if not TAMIL.search(cleaned):
+        question.question_text = "\n\n".join(part for part in (cleaned.strip(), tamil) if part)
+        question.extraction_confidence = min(question.extraction_confidence or 55, 69)
+        question.needs_review = True
+        await db.commit()
+    return question_view(question)
+
+
+@router.patch("/documents/{document_id}")
+async def rename_document(document_id: UUID, body: RenameHistoryItem, db: DB):
+    document = await get_row(db, Document, document_id, lock=True)
+    document.filename = body.name
+    await db.commit()
+    return document_view(document)
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_document(document_id: UUID, db: DB):
+    document = await get_row(db, Document, document_id, lock=True)
+    if document.extraction_status in {"PENDING", "EXTRACTING"}:
+        raise HTTPException(409, "Wait for extraction to finish before deleting this paper.")
+    related_tests = await db.scalars(
+        select(MockTest).where(MockTest.document_id == document.id).with_for_update()
+    )
+    if any(test.status in {"SUBMITTED", "EVALUATING"} for test in related_tests):
+        raise HTTPException(409, "Wait for verification to finish before deleting this paper.")
+    path = storage_root() / document.storage_path
+    await db.delete(document)
+    await db.commit()
+    try:
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+    except OSError:
+        logger.warning("Could not remove file for deleted paper %s", document_id, exc_info=True)
+    return Response(status_code=204)
 
 
 @router.post("/mock-tests", status_code=201)
@@ -238,6 +367,23 @@ async def get_test(mock_test_id: UUID, db: DB):
         ],
     }
 
+
+@router.patch("/mock-tests/{mock_test_id}")
+async def rename_test(mock_test_id: UUID, body: RenameHistoryItem, db: DB):
+    test = await get_row(db, MockTest, mock_test_id, lock=True)
+    test.title = body.name
+    await db.commit()
+    return test_view(test)
+
+
+@router.delete("/mock-tests/{mock_test_id}", status_code=204)
+async def delete_test(mock_test_id: UUID, db: DB):
+    test = await get_row(db, MockTest, mock_test_id, lock=True)
+    if test.status in {"SUBMITTED", "EVALUATING"}:
+        raise HTTPException(409, "Wait for verification to finish before deleting this test.")
+    await db.delete(test)
+    await db.commit()
+    return Response(status_code=204)
 
 @router.put("/mock-tests/{mock_test_id}/responses/{question_id}")
 async def save_response(mock_test_id: UUID, question_id: UUID, body: SaveResponse, db: DB):

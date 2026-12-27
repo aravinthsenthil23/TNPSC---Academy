@@ -214,7 +214,18 @@ def _get_paddle_ocr() -> Any:
             return None
 
 
-def _parse_paddle_output(result: Any) -> tuple[str, float, bool]:
+def _paddle_reading_lines(boxed: list[tuple[float, float, float, str]]) -> list[str]:
+    if not boxed:
+        return []
+    rows: list[list[tuple[float, float, float, str]]] = []
+    for entry in sorted(boxed, key=lambda item: (item[1], item[0])):
+        if not rows or abs(entry[1] - rows[-1][0][1]) > min(entry[2], rows[-1][0][2]) * 0.45:
+            rows.append([])
+        rows[-1].append(entry)
+    return [" ".join(entry[3] for entry in sorted(row)) for row in rows]
+
+
+def _parse_paddle_output(result: Any, *, preserve_lines: bool = False) -> tuple[str, float, bool]:
     """Extract normalized text and 0-100 confidence score from PaddleOCR v3.x or v2.x output."""
     lines: list[str] = []
     confs: list[float] = []
@@ -226,20 +237,36 @@ def _parse_paddle_output(result: Any) -> tuple[str, float, bool]:
     for page in items:
         if page is None:
             continue
+        positioned = []
+        unpositioned = []
+
+        def add(text, box):
+            if preserve_lines and box is not None and len(box) and hasattr(box[0], "__len__"):
+                x = [float(point[0]) for point in box]
+                y = [float(point[1]) for point in box]
+                positioned.append((min(x), (min(y) + max(y)) / 2, max(1, max(y) - min(y)), text))
+            else:
+                unpositioned.append(text)
+
         # PaddleOCR v3.x: dict / OCRResult exposing `rec_texts` and `rec_scores`.
         if isinstance(page, dict) or hasattr(page, "get"):
-            rec_texts = page.get("rec_texts") or []
-            rec_scores = page.get("rec_scores") or []
+            rec_texts = page.get("rec_texts")
+            rec_scores = page.get("rec_scores")
+            rec_texts = [] if rec_texts is None else rec_texts
+            rec_scores = [] if rec_scores is None else rec_scores
+            polygons = page.get("rec_polys")
             for idx, txt in enumerate(rec_texts):
                 t_clean = str(txt).strip()
                 if t_clean:
-                    lines.append(t_clean)
+                    add(t_clean, polygons[idx] if polygons is not None and idx < len(polygons) else None)
                     if idx < len(rec_scores):
                         try:
                             score = float(rec_scores[idx])
                             confs.append(score * 100.0 if score <= 1.0 else score)
                         except (TypeError, ValueError):
                             pass
+            lines.extend(_paddle_reading_lines(positioned))
+            lines.extend(unpositioned)
             continue
         # PaddleOCR v2.x: list of `[box, (text, confidence)]`.
         if isinstance(page, list):
@@ -250,7 +277,7 @@ def _parse_paddle_output(result: Any) -> tuple[str, float, bool]:
                 if isinstance(rec, (list, tuple)) and len(rec) >= 1:
                     t_clean = str(rec[0]).strip()
                     if t_clean:
-                        lines.append(t_clean)
+                        add(t_clean, entry[0])
                         if len(rec) >= 2:
                             try:
                                 score = float(rec[1])
@@ -258,13 +285,15 @@ def _parse_paddle_output(result: Any) -> tuple[str, float, bool]:
                             except (TypeError, ValueError):
                                 pass
 
-    text = normalize_and_clean_text(" ".join(lines))
+        lines.extend(_paddle_reading_lines(positioned))
+        lines.extend(unpositioned)
+    text = normalize_and_clean_text(("\n" if preserve_lines else " ").join(lines))
     avg_conf = round(sum(confs) / len(confs), 2) if confs else (0.0 if not text else 80.0)
     low_conf = avg_conf < 65.0 or not text
     return text, avg_conf, low_conf
 
 
-def _run_paddle_ocr(image: Image.Image) -> tuple[str, float | None, bool] | None:
+def _run_paddle_ocr(image: Image.Image, *, preserve_lines: bool = False) -> tuple[str, float | None, bool] | None:
     """Run PaddleOCR on a PIL image. Returns None if unavailable/failed."""
     engine = _get_paddle_ocr()
     if engine is None:
@@ -278,7 +307,7 @@ def _run_paddle_ocr(image: Image.Image) -> tuple[str, float | None, bool] | None
             raw = engine.predict(arr)
         else:
             raw = engine.ocr(arr, cls=bool(get_settings().PADDLEOCR_USE_ANGLE_CLS))
-        return _parse_paddle_output(raw)
+        return _parse_paddle_output(raw, preserve_lines=preserve_lines)
     except Exception as exc:
         logger.warning(
             "PaddleOCR invocation failed; falling back to Tesseract OCR",
@@ -287,19 +316,23 @@ def _run_paddle_ocr(image: Image.Image) -> tuple[str, float | None, bool] | None
         return None
 
 
-def _run_ocr(image: Image.Image) -> tuple[str, float | None, bool, str]:
+def _run_ocr(image: Image.Image, *, preserve_lines: bool = False, prefer_tamil: bool = False) -> tuple[str, float | None, bool, str]:
     """Run configured OCR engine (PaddleOCR primary, Tesseract automatic fallback)."""
     engine_name = (get_settings().OCR_ENGINE or "paddleocr").strip().lower()
     if engine_name in {"paddleocr", "paddle", "auto"}:
-        paddle_res = _run_paddle_ocr(image)
+        paddle_res = _run_paddle_ocr(image, preserve_lines=True) if preserve_lines else _run_paddle_ocr(image)
         if paddle_res is not None:
             text, conf, low_flag = paddle_res
+            if prefer_tamil and not re.search(r"[\u0b80-\u0bff]", text):
+                tamil_text, tamil_conf, tamil_low = _run_tesseract_ocr(image, preserve_lines=preserve_lines)
+                if re.search(r"[\u0b80-\u0bff]", tamil_text):
+                    return tamil_text, tamil_conf, tamil_low, "TESSERACT_OCR"
             return text, conf, low_flag, "PADDLEOCR"
-    text, conf, low_flag = _run_tesseract_ocr(image)
+    text, conf, low_flag = _run_tesseract_ocr(image, preserve_lines=preserve_lines)
     return text, conf, low_flag, "TESSERACT_OCR"
 
 
-def _run_tesseract_ocr(image: Image.Image) -> tuple[str, float | None, bool]:
+def _run_tesseract_ocr(image: Image.Image, *, preserve_lines: bool = False) -> tuple[str, float | None, bool]:
     """Run Tamil + English Tesseract OCR with preprocessing and confidence scoring."""
     gray = ImageOps.grayscale(image)
     gray = ImageOps.autocontrast(gray)
@@ -308,20 +341,27 @@ def _run_tesseract_ocr(image: Image.Image) -> tuple[str, float | None, bool]:
             gray,
             lang="tam+eng",
             output_type=pytesseract.Output.DICT,
+            timeout=25,
         )
         words: list[str] = []
         confs: list[float] = []
-        for txt, conf_raw in zip(data.get("text", []), data.get("conf", [])):
+        previous_line = None
+        for index, (txt, conf_raw) in enumerate(zip(data.get("text", []), data.get("conf", []))):
             t_clean = str(txt).strip()
             try:
                 conf_val = float(conf_raw)
             except (TypeError, ValueError):
                 conf_val = -1.0
             if t_clean:
+                if preserve_lines:
+                    line = tuple(data[key][index] if key in data else 0 for key in ("page_num", "block_num", "par_num", "line_num"))
+                    if previous_line is not None and line != previous_line:
+                        words.append("\n")
+                    previous_line = line
                 words.append(t_clean)
                 if conf_val >= 0:
                     confs.append(conf_val)
-        text = normalize_and_clean_text(" ".join(words))
+        text = normalize_and_clean_text(" ".join(words).replace(" \n ", "\n"))
         avg_conf = round(sum(confs) / len(confs), 2) if confs else 0.0
         low_conf = avg_conf < 65.0 or not text
         return text, avg_conf, low_conf

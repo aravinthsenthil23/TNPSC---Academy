@@ -1,5 +1,6 @@
 """Provider contract tests without network access."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -245,6 +246,113 @@ async def test_gemini_request_retries_rate_limit(monkeypatch):
     )
     assert result == "ok"
     assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_batch_verifies_eight_questions_with_one_model_request_and_isolated_evidence(monkeypatch):
+    calls = []
+    items = {
+        f"key-{index}": (f"Which statement is correct for subject {index}?", [
+            {"label": "A", "text": "First choice"}, {"label": "B", "text": "Second choice"},
+        ], "") for index in range(8)
+    }
+
+    async def sources(query):
+        index = int(query.split("subject ")[1].split("?")[0])
+        return [{"title": f"Reference {index}", "url": f"https://example.com/{index}",
+                 "snippet": f"Reference for subject {index} directly supports the first choice."}]
+
+    async def generate(_client, _settings, **kwargs):
+        calls.append(kwargs)
+        payload = json.loads(kwargs["contents"].split("\n", 1)[1])
+        assert len(payload) == 8
+        rows = []
+        for entry in payload:
+            number = entry["item"]
+            assert entry["sources"][0]["snippet"].startswith(f"Reference for subject {number}")
+            quote = entry["sources"][0]["snippet"]
+            if number == 6:
+                quote = payload[5]["sources"][0]["snippet"]
+            rows.append({"item": number, "correct_option": "A", "confidence": 90, "explanation": "Supported.",
+                         "supporting_sources": [0 if number != 7 else 1], "evidence_quote": quote})
+        rows.append({"item": 99, "correct_option": "invalid"})
+        return SimpleNamespace(text=json.dumps({"answers": rows}))
+
+    class Client:
+        def __init__(self, **_kwargs):
+            self.aio = self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            pass
+
+    monkeypatch.setattr(module, "_GEMINI_RATE_LIMIT_UNTIL", 0)
+    monkeypatch.setattr(module, "get_settings", lambda: SimpleNamespace(
+        is_gemini_configured=True, GEMINI_API_KEY="mock", GEMINI_MODEL="mock", GEMINI_EVALUATION_MODEL="mock",
+    ))
+    monkeypatch.setattr(module, "web_sources", sources)
+    monkeypatch.setattr(module, "generate_content", generate)
+    monkeypatch.setattr(module.genai, "Client", Client)
+    verified = await module.research_batch(items)
+    assert len(calls) == 1
+    assert set(verified) == {f"key-{index}" for index in range(6)}
+    assert all(item["verification_status"] == "VERIFIED_BY_WEB" for item in verified.values())
+
+
+def test_cache_does_not_conflate_math_notation_or_pdf_context():
+    options = [{"label": "A", "text": "2"}]
+    assert module.cache_key("Solve x²", options) != module.cache_key("Solve x2", options)
+    assert module.cache_key("Solve x²", options, "x² = 4") != module.cache_key("Solve x²", options, "x² = 9")
+
+
+@pytest.mark.asyncio
+async def test_grounding_limit_does_not_block_evidence_synthesis(monkeypatch):
+    class RateLimited(Exception):
+        code = 429
+        response = SimpleNamespace(headers={"retry-after": "60"})
+
+    async def generate(**kwargs):
+        if kwargs.get("config"):
+            raise RateLimited("Search quota")
+        return "normal synthesis"
+
+    monkeypatch.setattr(module, "_GEMINI_NEXT_REQUEST_AT", 0)
+    monkeypatch.setattr(module, "_GEMINI_RATE_LIMIT_UNTIL", 0)
+    monkeypatch.setattr(module, "_GEMINI_GROUNDING_LIMIT_UNTIL", 0)
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+    settings = SimpleNamespace(GEMINI_REQUEST_MIN_INTERVAL_SECONDS=0)
+    with pytest.raises(RateLimited):
+        await module.generate_content(client, settings, attempts=1, fail_on_cooldown=True, config=SimpleNamespace(tools=[1]))
+    assert await module.generate_content(client, settings, attempts=1, fail_on_cooldown=True) == "normal synthesis"
+
+
+@pytest.mark.asyncio
+async def test_fast_verification_waits_for_configured_eight_second_pacing(monkeypatch):
+    time_now = 100.0
+    sent = []
+
+    async def sleep(delay):
+        nonlocal time_now
+        time_now += delay
+
+    async def generate(**_kwargs):
+        sent.append(time_now)
+        return "ok"
+
+    monkeypatch.setattr(module, "monotonic", lambda: time_now)
+    monkeypatch.setattr(module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(module, "_GEMINI_NEXT_REQUEST_AT", 0)
+    monkeypatch.setattr(module, "_GEMINI_RATE_LIMIT_UNTIL", 0)
+    monkeypatch.setattr(module, "_GEMINI_GROUNDING_LIMIT_UNTIL", 0)
+    settings = SimpleNamespace(GEMINI_REQUEST_MIN_INTERVAL_SECONDS=8)
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate))
+    for _ in range(3):
+        assert await module.generate_content(
+            client, settings, attempts=1, fail_on_cooldown=True, request_timeout=1,
+        ) == "ok"
+    assert sent == [100.0, 108.0, 116.0]
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,7 @@ Vane's source and license are included under `infrastructure/vane/upstream/`. Th
 
 The full local stack uses this repository's Compose file, root environment and Docker volumes. Existing Docker volumes retain their data when restarted from this same Academy folder. A standalone Vane checkout's local database and settings are separate from the Compose volume. On Windows, `scripts/dev-up.ps1` starts the full stack, and `scripts/dev-up.ps1 -AcademyOnly` starts Academy alone.
 
-The development Compose ports bind to loopback. Production Compose uses a static frontend and a local TLS reverse proxy. Configure the reverse proxy certificates and restrict any gateway that exposes the workspace to other users. The Render blueprint is a historical deployment configuration and was not used for this rollout.
+The development Compose ports bind to loopback. Follow the [production deployment guide](docs/guides/PRODUCTION_DEPLOYMENT_GUIDE.md) to run the workspace behind a private TLS gateway.
 
 | Setting | Use |
 | --- | --- |

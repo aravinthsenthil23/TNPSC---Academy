@@ -8,6 +8,8 @@ export type Question = {
   page_number?: number;
   extraction_confidence?: number;
   needs_review: boolean;
+  missing_option_labels?: string[];
+  references_figure?: boolean;
 };
 export type Paper = {
   document_id: string;
@@ -33,6 +35,10 @@ export type Test = {
   paused: boolean;
   status: "IN_PROGRESS" | "SUBMITTED" | "EVALUATING" | "EVALUATED" | "EVALUATION_FAILED";
   evaluated_count: number;
+  verification_retry_at?: string | null;
+  verification_retry_count?: number;
+  started_at?: string;
+  submitted_at?: string | null;
   questions: (Question & Answer)[];
 };
 export type ResultQuestion = Question & {
@@ -57,6 +63,10 @@ const base = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, "") || "/api/v1"
 
 export function originalPageUrl(documentId: string, pageNumber: number) {
   return `${base}/documents/${encodeURIComponent(documentId)}/pages/${pageNumber}`;
+}
+
+export function questionFigureUrl(documentId: string, questionId: string) {
+  return `${base}/documents/${encodeURIComponent(documentId)}/questions/${encodeURIComponent(questionId)}/figure`;
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
